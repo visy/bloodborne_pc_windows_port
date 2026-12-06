@@ -71,8 +71,8 @@ using u32 = std::uint32_t;
 using Clock = std::chrono::steady_clock;
 
 constexpr u64 kSlotWorldChrMan = 0x553e878;
-constexpr u64 kMaxHpRate = 0x17e46e0;
-constexpr u64 kMaxStaminaRate = 0x17e4a20;  // float(list): the SpEffects' maxStaminaRate (+0x18)
+constexpr u64 kMaxHpRate = sites::kBalMaxHpRate.off;
+constexpr u64 kMaxStaminaRate = sites::kBalMaxStaminaRate.off;  // float(list): the SpEffects' maxStaminaRate (+0x18)
 constexpr u32 kBossRow0 = 7500;   // 7500 + k: k + 1 cooperators
 constexpr u32 kEnemyRow = 7503;   // unused in 1.09
 constexpr float kVanillaRowHp[4] = {1.5f, 2.0f, 2.5f, 3.0f};
@@ -184,7 +184,7 @@ std::vector<CleanseEvent> g_cleanse_q;  // under g_cleanse_mu
 std::atomic<bool> g_kill_world_followed{false};  // a guest whose kill record follows the host's world
 // The lethal hit's attacker (the game's kill log 0x1FEB2A0(victim, attacker, ...), called by the
 // damage step 0x1A2A600 when a hit leaves the victim at HP 0; attacker 0 there goes to 0x1FEBFF0).
-constexpr u64 kKilledByLog = 0x1feb2a0;
+constexpr u64 kKilledByLog = sites::kBalKilledBy.off;
 using KilledByFn = void(BB_COOP_SYSV*)(u64, u64, u32);
 void* g_killed_by_orig = nullptr;
 std::atomic<u64> g_local_chr{0};     // the local player's chr (the hook compares the victim)
@@ -1111,15 +1111,13 @@ void Init() {
     }
     LoadRot();
     S().log = std::getenv("BB_PARTY_BALANCE_LOG") && std::getenv("BB_PARTY_BALANCE_LOG")[0] == '1';
-    if (ReplacePrologue(kMaxHpRate, {0x55, 0x48, 0x89, 0xe5, 0x53, 0x50}, reinterpret_cast<const void*>(&RateHook),
-                        &g_rate_orig, "balance: max HP rate (rot)")) {
+    if (ReplacePrologue(sites::kBalMaxHpRate, reinterpret_cast<const void*>(&RateHook), &g_rate_orig)) {
         g_hooked = true;
     }
     g_kind_hooked[kRotHealth] = g_hooked;
     // The other rot kinds (ERSC has five): rate functions of the SpEffect list (1.09 eboot).
-    g_kind_hooked[kRotStamina] = ReplacePrologue(kMaxStaminaRate, {0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10},
-                                                 reinterpret_cast<const void*>(&StaminaRateHook),
-                                                 &g_kind_orig[kRotStamina], "balance: max stamina rate (rot)");
+    g_kind_hooked[kRotStamina] = ReplacePrologue(sites::kBalMaxStaminaRate, reinterpret_cast<const void*>(&StaminaRateHook),
+                                                 &g_kind_orig[kRotStamina]);
     // Stamina cost (0.6.2): charged by the tick (RotExtraStaminaDrain), not by a game hook: the
     // SpEffect consumeStaminaRate getter 0x17e4c50 is never asked for a roll or a swing (live
     // 2026-10-15: 0 calls). BB_PARTY_ROT_STAMINA_COST=0 leaves the kind out.
@@ -1141,15 +1139,13 @@ void Init() {
     g_kind_hooked[kRotRecovery] = !EnvIsZero("BB_PARTY_ROT_RECOVERY");
     const char* all = std::getenv("BB_PARTY_ROT_ALL_KINDS");
     if (all && all[0] == '1' && g_kind_hooked[kRotDiscovery]) {
-        g_kind_hooked[kRotDiscovery] = ReplacePrologue(0x17e8010, {0x48, 0x8b, 0x47, 0x08, 0xc5, 0xf8, 0x57, 0xc0},
-                                                       reinterpret_cast<const void*>(&DiscoveryHook),
-                                                       &g_kind_orig[kRotDiscovery], "balance: item discovery sum (rot)");
+        g_kind_hooked[kRotDiscovery] = ReplacePrologue(sites::kBalDiscovery, reinterpret_cast<const void*>(&DiscoveryHook),
+                                                       &g_kind_orig[kRotDiscovery]);
     }
     SetLampUseObserver(&OnLampUse);
     // 0.7.2 "cleansed by killing your killer": who dealt the local player's lethal hit.
-    const bool killer_hooked = ReplacePrologue(kKilledByLog, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56},
-                                               reinterpret_cast<const void*>(&KilledByHook), &g_killed_by_orig,
-                                               "balance: kill log (rot: the killer)");
+    const bool killer_hooked =
+        ReplacePrologue(sites::kBalKilledBy, reinterpret_cast<const void*>(&KilledByHook), &g_killed_by_orig);
     if (!killer_hooked) Log("the kill log is not hooked: no killer is known (rot cleansed by the killer's death: never)");
     std::string kinds;
     for (int k = 0; k < kRotKinds; ++k)

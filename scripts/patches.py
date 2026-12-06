@@ -622,6 +622,37 @@ def party_overlap_report(xml, names, app_version='01.09'):
     return out
 
 
+COOP_SITES_JSON=Path(__file__).resolve().parent.parent/'patches/coop-sites.json'
+
+
+def coop_sites(path=COOP_SITES_JSON):
+    """The co-op hook sites (gpu/shim/party/coop_sites.h, written to patches/coop-sites.json by
+    tests/test_coop_sites.cpp --write-json): [{'name','feature','off','len','required',...}]; [] when the file is missing."""
+    try:
+        return json.loads(Path(path).read_text(encoding='utf-8'))['sites']
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def coop_site_report(xml, names, app_version='01.09', sites=None):
+    """[(patch name, [site names])] for the patches `names` of xml that write bytes of a REQUIRED co-op hook site: the
+    co-op feature (named by the site) does not work with that patch on ("Uncap FPS++" once rewrote the sign timers and
+    a co-op hook was skipped for two days unnoticed). The launcher can show it; the build prints it."""
+    sites=coop_sites() if sites is None else sites
+    required=[(x['off'],bytes(x['len']),x['name']) for x in sites if x.get('required')]
+    if not required:
+        return []
+    metas={m.get('Name'):m for m in ET.parse(xml).getroot().iter('Metadata') if m.get('AppVer')==app_version}
+    out=[]
+    for n in names:
+        if n not in metas:
+            continue
+        w=metadata_writes(metas[n])
+        hit=[name for off,data,name in required if overlaps([(off,data)],w)]
+        if hit: out.append((n,hit))
+    return out
+
+
 def subtract_ranges(write, cut):
     """The pieces of write (offset, data) outside the (start, end) ranges in cut."""
     offset,data=write
@@ -762,6 +793,9 @@ def main():
     elf=(a.out/'eboot.elf').read_bytes()
     segments=eboot_segments(elf)
     names=[n for n in names if originals_match(a.xml,n,a.app_version,elf)]
+    for patch,hit in coop_site_report(a.xml,names,a.app_version):
+        print(f'Patches: "{patch}" writes over a co-op hook site ({", ".join(hit)}): that co-op feature will not work with it on',
+              file=sys.stderr)
     # The FPS preset's writes come first, so an external FPS patch can replace them whole.
     fps_names=[n for n in names if n in fps_patches]
     names=fps_names+[n for n in names if n not in fps_names]

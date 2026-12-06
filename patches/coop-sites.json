@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "sites": [
+    {"name": "balance: max HP rate (rot)", "feature": "balance", "kind": "replace", "off": 25052896, "len": 6, "required": true, "bytes": "554889e55350", "target": 0},
+    {"name": "balance: max stamina rate (rot)", "feature": "balance", "kind": "replace", "off": 25053728, "len": 8, "required": false, "bytes": "554889e54883ec10", "target": 0},
+    {"name": "balance: item discovery sum (rot)", "feature": "balance", "kind": "replace", "off": 25067536, "len": 8, "required": false, "bytes": "488b4708c5f857c0", "target": 0},
+    {"name": "balance: kill log (rot: the killer)", "feature": "balance", "kind": "replace", "off": 33469088, "len": 8, "required": false, "bytes": "554889e541574156", "target": 0},
+    {"name": "progress: SetEventFlag", "feature": "progress", "kind": "prologue", "off": 20774080, "len": 6, "required": true, "bytes": "4189d08b4f1c", "target": 0},
+    {"name": "progress: SetEventFlagValue", "feature": "progress", "kind": "prologue", "off": 20775008, "len": 5, "required": false, "bytes": "5541574156", "target": 0},
+    {"name": "progress: CompleteEvent (BroadcastSetFlag)", "feature": "progress", "kind": "prologue", "off": 20097744, "len": 6, "required": false, "bytes": "554889e54157", "target": 0},
+    {"name": "progress: EMEVD EndOrRestart", "feature": "progress", "kind": "prologue", "off": 19845376, "len": 6, "required": false, "bytes": "554889e54157", "target": 0},
+    {"name": "item award (0x17DDC50)", "feature": "items", "kind": "replace", "off": 25025616, "len": 13, "required": true, "bytes": "554889e5415741564155415453", "target": 0},
+    {"name": "item give log (0x17D89F0)", "feature": "items", "kind": "prologue", "off": 25004528, "len": 13, "required": false, "bytes": "554889e5415741564155415453", "target": 0},
+    {"name": "summoned key view (0x1937A97)", "feature": "items", "kind": "call", "off": 26442391, "len": 5, "required": false, "bytes": "", "target": 28071424}
+  ]
+}

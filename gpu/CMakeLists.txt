@@ -676,6 +676,13 @@ set_target_properties(party-nat-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF
 if (WIN32)
     target_link_libraries(party-nat-test PRIVATE ws2_32 iphlpapi ole32 oleaut32)
 endif()
+# The co-op hook site table (shim/party/coop_sites.h, patches/coop-sites.json) and, with BB_TEST_EBOOT, the game.
+# ninja -C out/gpu coop-sites-test
+add_executable(coop-sites-test EXCLUDE_FROM_ALL ../tests/test_coop_sites.cpp)
+target_include_directories(coop-sites-test PRIVATE shim)
+target_compile_definitions(coop-sites-test PRIVATE COOP_SITES_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../patches/coop-sites.json")
+target_compile_options(coop-sites-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+set_target_properties(coop-sites-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
 # Stale collision records on remote players (ChrPreStepHook): NPCs and the local player untouched.
 # ninja -C out/gpu party-collision-test
 add_executable(party-collision-test EXCLUDE_FROM_ALL ../tests/test_party_collision.cpp)
