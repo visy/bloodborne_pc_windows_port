@@ -365,6 +365,28 @@ struct EventStream {
 
 }  // namespace
 
+std::uint32_t frame_limit_for(std::uint8_t type) {
+    switch (type) {
+    case kPing:
+    case kPong:
+    case kEventAck:
+        return 64;
+    case kBye:
+        return 8u << 10;
+    case kVitals:
+        return 4u << 10;
+    case kRoster:
+        return 16u << 10;
+    case kPartyCmd:
+        return 256u << 10;
+    case kRpcReq:
+    case kRpcResp:
+        return 4u << 20;
+    default:
+        return kMaxFrame;  // EVENT, PROGRESS, and a type this build does not know yet
+    }
+}
+
 const char* member_state_name(MemberState s) {
     switch (s) {
     case MemberState::Title: return "title";
@@ -1472,6 +1494,10 @@ struct PartyLink::Impl {
                 std::vector<std::uint8_t> pt(body_len - crypto::kMacSize);
                 if (!c->rx.open(pt.data(), body, h, 5, body + crypto::kMacSize, pt.size())) {
                     lose(c, "frame failed authentication");
+                    return;
+                }
+                if (pt.size() > frame_limit_for(pt[0])) {
+                    lose(c, "frame of type " + std::to_string(pt[0]) + " too long (" + std::to_string(pt.size()) + " bytes)");
                     return;
                 }
                 handle(c, pt[0], pt.data() + 1, pt.size() - 1, true);

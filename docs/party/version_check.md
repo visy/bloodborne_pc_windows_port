@@ -32,6 +32,14 @@ the refusal names each known option in plain words with both values (`hook_optio
 services, Shared enemy drop roll, 4-player rules): `party options differ (Guest lamps (BB_PARTY_GUEST_LAMPS): host ON, you OFF):
 change it in System > Party Settings > Party or the launcher so it matches the host`; a difference with an unknown hook keeps the old list of names.
 
+### What the check is, and is not
+
+The build id and the party options in the HELLO are **self-reported**, and `BB_PARTY_CHECK_BUILD=0` turns the build
+comparison off on the host. The check is a compatibility gate: it keeps two players on different builds or different game
+files from joining a session that would desync. It is not security. A modified client can report whatever it likes; what
+protects the host from one is the link's authentication (the party key), the frame and rate limits (`network_robustness.md`)
+and the rules on what a member may send.
+
 ### Invaders (0.7.8)
 
 The HELLO has one more trailing byte, the role (0 cooperator, 1 invader; docs/party/invasions.md). The identity check above

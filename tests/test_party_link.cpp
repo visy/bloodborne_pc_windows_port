@@ -1266,6 +1266,22 @@ static void test_host_no_answer_hint() {
     CHECK(LinkConfig{}.auto_punch == false);
 }
 
+// The size an authenticated frame of each type may have: small types are small, EVENT / PROGRESS and an unknown type keep
+// the old bound, nothing is over it.
+static void test_frame_limits() {
+    CHECK(frame_limit_for(10) == 64 && frame_limit_for(11) == 64 && frame_limit_for(16) == 64);  // PING PONG EVENT_ACK
+    CHECK(frame_limit_for(12) == (16u << 10));                                                    // ROSTER
+    CHECK(frame_limit_for(13) == (4u << 20) && frame_limit_for(14) == (4u << 20));                // RPC
+    CHECK(frame_limit_for(17) == (256u << 10) && frame_limit_for(19) == (8u << 10));              // PARTY_CMD BYE
+    CHECK(frame_limit_for(20) == (4u << 10));                                                     // VITALS
+    CHECK(frame_limit_for(15) == kMaxFrame && frame_limit_for(18) == kMaxFrame);                  // EVENT PROGRESS
+    CHECK(frame_limit_for(99) == kMaxFrame && frame_limit_for(0) == kMaxFrame);                   // unknown
+    for (int t = 0; t < 256; ++t) CHECK(frame_limit_for(static_cast<std::uint8_t>(t)) <= kMaxFrame);
+    // The roster of a full party is far under its limit: 8 entries of a 16-character name and the fixed fields.
+    CHECK(8u * (16 + 64) < frame_limit_for(12));
+    std::printf("  frame limits ok\n");
+}
+
 static void test_kick() {
     Recorder hr;
     PartyLink host(base_cfg("Host", ""), recorder_callbacks(hr, "host"));
@@ -2174,6 +2190,8 @@ int main() {
     std::printf("max players 2, secret-only key\n");
     test_max_players_two();
     test_plain_address_password();
+    std::printf("frame limits\n");
+    test_frame_limits();
     std::printf("kick by name\n");
     test_kick();
     std::printf("invasions: the invader admission path and its role limits\n");
