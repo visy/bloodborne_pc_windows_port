@@ -354,6 +354,15 @@ bool parse_identity_file(const std::string& text, const std::string& item_key, s
 void apply_link_env(LinkConfig& cfg);
 bool valid_member_name(const std::string& name);
 
+// A kick also bans the member's address, but only a public IPv4 one: not loopback, private, link-local, CGNAT/VPN
+// (the players of a room share those) and not zero.
+bool ban_worthy_ip(const std::array<std::uint8_t, 4>& ip);
+// May a joiner with no (matching) token take the kept slot of the member `name`? Only from the address that member
+// last connected from; a slot restored after a host restart (no address was kept) from anywhere; while the old
+// connection still exists only from its address and once it has been silent for two ping intervals.
+bool name_resume_ok(bool restored, bool has_conn, const std::array<std::uint8_t, 4>& last_ip,
+                    const std::array<std::uint8_t, 4>& joiner_ip, bool silent_long_enough);
+
 // Host: a member's slot as kept across a host restart.
 struct KeptMember {
     int slot = 0;

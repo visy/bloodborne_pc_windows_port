@@ -365,6 +365,22 @@ struct EventStream {
 
 }  // namespace
 
+bool ban_worthy_ip(const std::array<std::uint8_t, 4>& a) {
+    if (a[0] == 0 || a[0] == 127 || a[0] >= 224) return false;
+    if (a[0] == 10) return false;
+    if (a[0] == 172 && a[1] >= 16 && a[1] <= 31) return false;
+    if (a[0] == 192 && a[1] == 168) return false;
+    if (a[0] == 169 && a[1] == 254) return false;
+    if (a[0] == 100 && a[1] >= 64 && a[1] <= 127) return false;
+    return true;
+}
+
+bool name_resume_ok(bool restored, bool has_conn, const std::array<std::uint8_t, 4>& last_ip,
+                    const std::array<std::uint8_t, 4>& joiner_ip, bool silent_long_enough) {
+    if (!has_conn) return restored || last_ip == joiner_ip;
+    return last_ip == joiner_ip && silent_long_enough;
+}
+
 const char* member_state_name(MemberState s) {
     switch (s) {
     case MemberState::Title: return "title";
@@ -809,6 +825,7 @@ struct PartyLink::Impl {
         std::uint32_t ping_ms = 0;
         EventStream ev;
         bool restored = false;  // from restore_members: the previous host process's member
+        std::array<std::uint8_t, 4> last_ip{};  // where its last connection came from (a name resume needs the same one)
         bool invader = false;   // 0.7.8: joined as an invader (never a cooperator; its slot is not kept)
         bool open_join = false; // 0.7.9: came in through the open-party level gate
         MemberVitals vitals;    // party HUD: the member's last VITALS (has_vitals)
@@ -857,6 +874,22 @@ struct PartyLink::Impl {
     std::map<int, Member> members;
     Clock::time_point last_roster_bcast{};
     std::set<std::string> banned;  // kicked names: refused for the rest of this session
+    // A kicked player who renames walks back in by name alone, so a kick also bans the member's resume token and
+    // its address (ban_worthy_ip: a public IPv4). Same session lifetime; capped so a long session cannot grow them.
+    std::set<Token> banned_tokens;
+    std::set<std::array<std::uint8_t, 4>> banned_ips;
+    static constexpr std::size_t kMaxBans = 64;
+    bool is_banned_conn(const Conn* c) const {
+        if (banned.count(c->name)) return true;
+        if (!is_zero(c->token) && banned_tokens.count(c->token)) return true;
+        return ban_worthy_ip(c->peer_ip) && banned_ips.count(c->peer_ip) != 0;
+    }
+    void ban_member(const Member& m) {
+        banned.insert(m.name);
+        if (banned_tokens.size() < kMaxBans && !is_zero(m.token)) banned_tokens.insert(m.token);
+        const std::array<std::uint8_t, 4> ip = m.conn ? m.conn->peer_ip : m.last_ip;
+        if (banned_ips.size() < kMaxBans && ban_worthy_ip(ip)) banned_ips.insert(ip);
+    }
     AuthThrottle auth_throttle;    // wrong AUTH proofs per address (password guessing)
     std::uint64_t locked_refusals = 0;
     std::uint64_t refused_conns = 0;
@@ -1568,7 +1601,7 @@ struct PartyLink::Impl {
                 // is decided again at AUTH: the host's moment can change within the handshake).
                 std::uint32_t ip = 0;
                 std::memcpy(&ip, c->peer_ip.data(), 4);
-                if (banned.count(c->name)) return reject_conn(c, RejectCode::Invasion, "the host blocked you for this session");
+                if (is_banned_conn(c)) return reject_conn(c, RejectCode::Invasion, "the host blocked you for this session");
                 const std::string why = cfg.invader_gate ? cfg.invader_gate(c->name, ip, false, hello_level) : "the host does not allow invaders";
                 if (!why.empty()) return reject_conn(c, RejectCode::Invasion, why);
                 c->invader = true;
@@ -1757,21 +1790,24 @@ struct PartyLink::Impl {
         // Resume: the same token (or, for a restarted guest, the same name) on a kept slot.
         Member* m = nullptr;
         bool resumed = false;
-        if (banned.count(c->name)) return reject_conn(c, RejectCode::Kicked, "kicked by the host");
+        if (is_banned_conn(c)) return reject_conn(c, RejectCode::Kicked, "kicked by the host");
         for (auto& [slot, mm] : members) {
             if (!c->invader && !mm.invader && !is_zero(c->token) && mm.token == c->token) {
                 m = &mm;
                 break;
             }
         }
-        // By name also while the old connection is not yet declared lost, when it comes from the
-        // same address and has been silent for two ping intervals (a crashed guest restarted
-        // before lost_timeout); a live player of the same name still gets RejectCode::Name.
+        // By name (no token: a restarted guest has a new one): only from the address the member last connected from,
+        // or, for a slot restored after a host restart, from anywhere (the member table came from the marker, no
+        // address was kept). Also while the old connection is not yet declared lost, when it has been silent for
+        // two ping intervals (a crashed guest restarted before lost_timeout). Anyone else using the name of a kept
+        // member gets RejectCode::Name below: in an open party the name alone must not give away a slot.
         const auto silent = std::chrono::milliseconds(2 * cfg.ping_interval_ms);
         if (!m)
             for (auto& [slot, mm] : members)
                 if (!c->invader && !mm.invader && mm.name == c->name &&
-                    (!mm.conn || (mm.conn->peer_ip == c->peer_ip && Clock::now() - mm.conn->last_rx > silent))) {
+                    name_resume_ok(mm.restored, mm.conn != nullptr, mm.conn ? mm.conn->peer_ip : mm.last_ip, c->peer_ip,
+                                   mm.conn && Clock::now() - mm.conn->last_rx > silent)) {
                     m = &mm;
                     break;
                 }
@@ -1820,6 +1856,7 @@ struct PartyLink::Impl {
         }
         bool rejoined = m->conn == nullptr && (resumed || m->lost_at != Clock::time_point{});
         m->conn = c;
+        m->last_ip = c->peer_ip;
         m->state = MemberState::Joining;
         c->slot = m->slot;
         const Key& key = c->invader ? invader_key : c->password_only ? password_key : party_key;
@@ -3066,7 +3103,7 @@ bool PartyLink::kick(int slot, const std::string& reason) {
     Impl& I = *impl_;
     std::lock_guard<std::mutex> lk(I.mu);
     if (!I.host || slot == kHostSlot || !I.members.count(slot)) return false;
-    I.banned.insert(I.members[slot].name);
+    I.ban_member(I.members[slot]);
     I.log("party link: kicking " + I.members[slot].name + " (slot " + std::to_string(slot) + ")");
     I.release_member(slot, true, RejectCode::Kicked, reason.empty() ? "kicked by the host" : reason);
     I.publish();
