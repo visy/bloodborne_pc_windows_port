@@ -663,6 +663,11 @@ set_target_properties(party-link-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OF
 if (WIN32)
     target_link_libraries(party-link-test PRIVATE ws2_32 iphlpapi ole32 oleaut32)
 endif()
+# Cheat watch (report only): ninja -C out/gpu party-cheat-watch-test
+add_executable(party-cheat-watch-test EXCLUDE_FROM_ALL ../tests/test_party_cheat_watch.cpp)
+target_compile_options(party-cheat-watch-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(party-cheat-watch-test PRIVATE shim)
+set_target_properties(party-cheat-watch-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
 # NAT traversal (F2): the NAT model against simulated NATs, the netsim NAT kinds, the DHT
 # rendezvous (fake DHT nodes on loopback only) and the route table (member relay, IPv6; 0.7.1).
 # ninja -C out/gpu party-nat-test
