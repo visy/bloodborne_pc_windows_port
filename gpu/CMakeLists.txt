@@ -676,6 +676,11 @@ set_target_properties(party-nat-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF
 if (WIN32)
     target_link_libraries(party-nat-test PRIVATE ws2_32 iphlpapi ole32 oleaut32)
 endif()
+# The party port's game-datagram gate (shim/net/party_game_admit.h). ninja -C out/gpu game-admit-test
+add_executable(game-admit-test EXCLUDE_FROM_ALL ../tests/test_game_admit.cpp)
+target_include_directories(game-admit-test PRIVATE shim)
+target_compile_options(game-admit-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+set_target_properties(game-admit-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
 # Stale collision records on remote players (ChrPreStepHook): NPCs and the local player untouched.
 # ninja -C out/gpu party-collision-test
 add_executable(party-collision-test EXCLUDE_FROM_ALL ../tests/test_party_collision.cpp)
