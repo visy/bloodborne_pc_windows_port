@@ -6,6 +6,7 @@
 // is System V: every call into it goes through a BB_COOP_SYSV pointer at Guest(off).
 #include "party_npchit_rules.h"
 #include "party_b2.h"
+#include "party_b2_ops.h"
 #include "party_display_name.h"
 #include "party_async_io.h"
 #include "party_balance.h"
@@ -13770,6 +13771,19 @@ bool OnHostTravel(const TravelIntent& t) {
 void OnLinkEvent(int from_slot, const std::string& body) {
     if (!g_on.load()) {
         return;
+    }
+    // Which slot may send this op (party_b2_ops.h): the link's from_slot is 0 for the host and 1.. for a guest. An op
+    // only a guest sends does not come from the host, and one only the host sends does not come from a guest.
+    {
+        const b2ops::Op op = b2ops::ClassifyOp(body, dsummon::KindOf(body) != dsummon::Kind::None);
+        if (!b2ops::MayCome(op, from_slot)) {
+            static std::atomic<int> refused{0};
+            if (refused.fetch_add(1) < 20) {
+                Log("B2 event refused: %s cannot come from slot %d (%s)", b2ops::OpName(op), from_slot,
+                    from_slot == b2ops::kHostSlot ? "the host" : "a guest");
+            }
+            return;
+        }
     }
     if (body.find("\"op\":\"kidnap\"") != std::string::npos) {
         // 0.7.3: a guest's Snatcher grab (KidnapInstr); the host's tick decides (KidnapHostTick).
