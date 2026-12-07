@@ -2,13 +2,10 @@
 // B2's peer events (party_b2.cpp OnLinkEvent): which op a body is, and which slot may send it. Pure (no game, no
 // link), unit-tested in tests/test_party_b2_ops.cpp.
 //
-// OnLinkEvent finds the op by looking for `"dest"`-style substrings in a fixed order, and the handler for each op
-// ran on both roles. Most ops only make sense one way (a guest tells the host it arrived; the host tells guests where
-// it stands), but only `kidnap` and `hostng` checked that. A refused op did nothing harmful on the wrong side so far;
-// the table makes it a rule that holds for the next op added this way.
-//
-// ClassifyOp reproduces that order exactly, so the op it names is the branch OnLinkEvent takes; OnLinkEvent still
-// dispatches as before. A body that fits no op is Unknown and is passed on as before (the chain ends without acting).
+// The op is found by looking for `"dest"`-style substrings in a fixed order (ClassifyOp); OnLinkEvent switches on the
+// result. The handler for each op ran on both roles: most only make sense one way (a guest tells the host it arrived;
+// the host tells guests where it stands), and only `kidnap` and `hostng` checked that. The sender table makes it a rule
+// that holds for the next op added. A body that fits no op is Unknown and nothing happens, as before.
 #pragma once
 
 #include <string>

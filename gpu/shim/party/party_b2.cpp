@@ -13772,20 +13772,20 @@ void OnLinkEvent(int from_slot, const std::string& body) {
     if (!g_on.load()) {
         return;
     }
-    // Which slot may send this op (party_b2_ops.h): the link's from_slot is 0 for the host and 1.. for a guest. An op
-    // only a guest sends does not come from the host, and one only the host sends does not come from a guest.
-    {
-        const b2ops::Op op = b2ops::ClassifyOp(body, dsummon::KindOf(body) != dsummon::Kind::None);
-        if (!b2ops::MayCome(op, from_slot)) {
-            static std::atomic<int> refused{0};
-            if (refused.fetch_add(1) < 20) {
-                Log("B2 event refused: %s cannot come from slot %d (%s)", b2ops::OpName(op), from_slot,
-                    from_slot == b2ops::kHostSlot ? "the host" : "a guest");
-            }
-            return;
+    // Which op the body is, and which slot may send it (party_b2_ops.h): the link's from_slot is 0 for the host and
+    // 1.. for a guest. An op only a guest sends does not come from the host, and one only the host sends does not come
+    // from a guest.
+    const b2ops::Op op = b2ops::ClassifyOp(body, dsummon::KindOf(body) != dsummon::Kind::None);
+    if (!b2ops::MayCome(op, from_slot)) {
+        static std::atomic<int> refused{0};
+        if (refused.fetch_add(1) < 20) {
+            Log("B2 event refused: %s cannot come from slot %d (%s)", b2ops::OpName(op), from_slot,
+                from_slot == b2ops::kHostSlot ? "the host" : "a guest");
         }
+        return;
     }
-    if (body.find("\"op\":\"kidnap\"") != std::string::npos) {
+    switch (op) {
+    case b2ops::Op::Kidnap: {
         // 0.7.3: a guest's Snatcher grab (KidnapInstr); the host's tick decides (KidnapHostTick).
         if (Role() != RoleHost) {
             return;
@@ -13806,7 +13806,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         g_kidnap_req.at = Now();
         return;
     }
-    if (body.find("\"hostng\"") != std::string::npos) {
+    case b2ops::Op::HostNg: {
         int ng = -1;
         const char* p = std::strstr(body.c_str(), "\"ng\":");
         if (Role() != RoleHost && p && std::sscanf(p, "\"ng\":%d", &ng) == 1 && ng >= 0 && ng <= 7) {
@@ -13816,11 +13816,11 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         }
         return;
     }
-    if (dsummon::KindOf(body) != dsummon::Kind::None) {
+    case b2ops::Op::DirectSummon: {
         DirectSummonEvent(from_slot, body);
         return;
     }
-    if (body.find("\"title_req\"") != std::string::npos) {
+    case b2ops::Op::TitleReq: {
         if (!TitleJoinOn()) {
             return;  // the guest's ack timeout sends it the usual way
         }
@@ -13832,24 +13832,24 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         TJ().requests.push_back(from_slot);
         return;
     }
-    if (body.find("\"title_cancel\"") != std::string::npos) {
+    case b2ops::Op::TitleCancel: {
         std::lock_guard<std::mutex> lk(TJ().mu);
         auto& r = TJ().requests;
         r.erase(std::remove(r.begin(), r.end(), from_slot), r.end());
         Log("title join: slot %d stopped waiting (Continue the usual way)", from_slot);
         return;
     }
-    if (body.find("\"title_wait\"") != std::string::npos) {
+    case b2ops::Op::TitleWait: {
         std::lock_guard<std::mutex> lk(TJ().mu);
         TJ().host_state = body.find("\"host\":0") != std::string::npos ? 0 : 1;
         return;
     }
-    if (body.find("\"title_ack\"") != std::string::npos) {
+    case b2ops::Op::TitleAck: {
         std::lock_guard<std::mutex> lk(TJ().mu);
         TJ().acked = true;
         return;
     }
-    if (body.find("\"title_room\"") != std::string::npos) {
+    case b2ops::Op::TitleRoom: {
         const char* b = body.c_str();
         const char* pr = std::strstr(b, "\"room\":\"");
         std::vector<u8> room;
@@ -13876,7 +13876,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
             ok && where ? "" : " (refused)", busy != dsummon::Busy::None ? (" - " + dsummon::BusyText(busy, false)).c_str() : "");
         return;
     }
-    if (body.find("\"dest\"") != std::string::npos) {
+    case b2ops::Op::Dest: {
         u32 stage = 0;
         float p[4] = {}, r[4] = {};
         const char* b = body.c_str();
@@ -13899,11 +13899,11 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         }
         return;
     }
-    if (body.find("\"record\"") != std::string::npos) {
+    case b2ops::Op::Record: {
         g_record_request = true;  // main thread: RebroadcastOwnRecord
         return;
     }
-    if (body.find("\"dead\"") != std::string::npos) {
+    case b2ops::Op::Dead: {
         unsigned map = 0;
         const char* pm = std::strstr(body.c_str(), "\"map\":");
         const char* pi = std::strstr(body.c_str(), "\"ids\":[");
@@ -13930,7 +13930,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         }
         return;
     }
-    if (body.find("\"warp\"") != std::string::npos) {
+    case b2ops::Op::Warp: {
         // The host's in-world party move (HostPartyWarpNoLoad): run on the main thread.
         unsigned id = 0;
         const char* pl = std::strstr(body.c_str(), "\"lamp\":");
@@ -13941,7 +13941,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         }
         return;
     }
-    if (body.find("\"away\"") != std::string::npos) {
+    case b2ops::Op::Away: {
         float p[3] = {0, 0, 0};
         const char* pp = std::strstr(body.c_str(), "\"pos\":[");
         const bool have = pp && std::sscanf(pp, "\"pos\":[%f,%f,%f]", &p[0], &p[1], &p[2]) == 3 &&
@@ -13955,7 +13955,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         LimboFighterLeft(from_slot, false, "travels alone into another area");
         return;
     }
-    if (body.find("\"rejoin\"") != std::string::npos || body.find("\"respawn\"") != std::string::npos) {
+    case b2ops::Op::RejoinOrRespawn: {
         const bool live = body.find("\"rejoin\"") != std::string::npos;
         float p[3] = {0, 0, 0};
         const char* pp = std::strstr(body.c_str(), "\"pos\":[");
@@ -13982,7 +13982,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         LimboFighterLeft(from_slot, true, live ? "a load into this world (Hunter's Mark / lamp)" : "a lone respawn");
         return;
     }
-    if (body.find("\"spectating\"") != std::string::npos) {
+    case b2ops::Op::Spectating: {
         // A dead member in a boss-fight limbo follows a living one with its (dissolved) chr: its
         // copy here is removed meanwhile (no plate drifting along); its revive builds it again.
         float p[3] = {0, 0, 0};
@@ -13997,7 +13997,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         Log("slot %d spectates (boss-fight limbo); its dead copy here is hidden until it respawns", from_slot);
         return;
     }
-    if (body.find("\"op\":\"appearance\"") != std::string::npos) {
+    case b2ops::Op::Appearance: {
         float p[3] = {0, 0, 0};
         const char* pp = std::strstr(body.c_str(), "\"pos\":[");
         if (pp && std::sscanf(pp, "\"pos\":[%f,%f,%f]", &p[0], &p[1], &p[2]) == 3 && std::isfinite(p[0]) &&
@@ -14020,7 +14020,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         Log("slot %d changed its appearance: its chr here is rebuilt from its new record in 1.5 s", origin);
         return;
     }
-    if (body.find("\"member_revived\"") != std::string::npos) {
+    case b2ops::Op::MemberRevived: {
         float p[3] = {0, 0, 0};
         const char* pp = std::strstr(body.c_str(), "\"pos\":[");
         if (pp && std::sscanf(pp, "\"pos\":[%f,%f,%f]", &p[0], &p[1], &p[2]) == 3 && std::isfinite(p[0]) &&
@@ -14048,7 +14048,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         Log("slot %d was revived in place (no load)", origin);
         return;
     }
-    if (body.find("\"host_revived\"") != std::string::npos) {
+    case b2ops::Op::HostRevived: {
         g_host_revived_note = true;
         // Its limbo is over (the arena revive): its new copy here is not disabled as a spectator's
         // (live: the re-created chr read HP 0 for a frame and was disabled again).
@@ -14057,14 +14057,14 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         coop::progress::CensusLogNext("the host's revive in place");
         return;
     }
-    if (body.find("\"member_down\"") != std::string::npos) {
+    case b2ops::Op::MemberDown: {
         std::lock_guard<std::mutex> lk(g_dead_mu);
         g_dead_members.Down(from_slot, Now());
         g_last_down_at = Now();
         Log("host: slot %d is down (%d member(s) down)", from_slot, g_dead_members.Count());
         return;
     }
-    if (body.find("\"arrived\"") != std::string::npos) {
+    case b2ops::Op::Arrived: {
         {
             std::lock_guard<std::mutex> lk(g_dead_mu);
             g_dead_members.Clear(from_slot);
@@ -14073,6 +14073,10 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         std::lock_guard<std::mutex> lk(S().mu);
         S().arrived = true;
         Log("host: slot %d arrived", from_slot);
+        return;
+    }
+    case b2ops::Op::Unknown:
+        break;  // fits no op: nothing to do
     }
 }
 
