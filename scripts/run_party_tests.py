@@ -25,6 +25,9 @@ def main(argv=None):
     args = ap.parse_args(argv)
     build = args.build.resolve()
 
+    # The target list is only current after ninja re-ran CMake (`-t targets` alone reads the old file).
+    if subprocess.run(["ninja", "-C", str(build), "build.ninja"]).returncode:
+        return 2
     listing = subprocess.run(["ninja", "-C", str(build), "-t", "targets", "all"], capture_output=True, text=True,
                              check=True).stdout
     names = sorted(set(TARGET_RE.findall(listing)))
