@@ -108,5 +108,7 @@ bool HookPrologue(const sites::Site& site, PreHandler handler);
 bool ReplacePrologue(const sites::Site& site, const void* handler, void** original);
 bool HookCallSite(const sites::Site& site, const void* handler);
 bool HookTailJump(const sites::Site& site, const void* handler);
+bool HookValueFilter(const sites::Site& site, ValueFilter fn);
+bool PatchBytes(const sites::Site& site);
 
 } // namespace coop

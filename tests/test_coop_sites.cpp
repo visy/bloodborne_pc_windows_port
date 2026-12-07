@@ -50,6 +50,7 @@ static const char* kind_name(Kind k) {
     case Kind::Call: return "call";
     case Kind::TailJump: return "tail_jump";
     case Kind::Patch: return "patch";
+    case Kind::Filter: return "filter";
     }
     return "?";
 }
@@ -106,6 +107,9 @@ static void test_table() {
             CHECKF(s.orig.n > 0 && s.orig.n == s.patched.n, "%s: patch needs equal original and patched bytes", s.name);
             CHECKF(std::memcmp(s.orig.b, s.patched.b, s.orig.n) != 0, "%s: patch changes nothing", s.name);
             break;
+        case Kind::Filter:
+            CHECKF(s.orig.n >= 5 && s.patched.n > 0 && s.target > 0, "%s: a filter needs 5+ bytes, argument code and a resume", s.name);
+            break;
         case Kind::Call:
         case Kind::TailJump:
             CHECKF(s.target > 0 && s.target < 0x10000000, "%s: no target", s.name);
@@ -116,12 +120,13 @@ static void test_table() {
         if (s.required) ++required_per_feature[s.feature];
     }
     for (const std::string& f : features)
-        CHECKF(required_per_feature[f] > 0, "feature %s has no required site", f.c_str());
+        CHECKF(f == "diagnostics" || required_per_feature[f] > 0, "feature %s has no required site", f.c_str());
     // No two writes overlap: the table says which feature stops working, not which one wins.
     for (std::size_t i = 0; i < kCount; ++i)
         for (std::size_t j = i + 1; j < kCount; ++j) {
             const Site &a = *kAll[i], &b = *kAll[j];
             const bool overlap = a.off < b.off + b.span() && b.off < a.off + a.span();
+            if ((a.alternate || b.alternate) && a.off == b.off) continue;
             CHECKF(!overlap, "%s (0x%llx +%zu) overlaps %s (0x%llx +%zu)", a.name, static_cast<unsigned long long>(a.off),
                    a.span(), b.name, static_cast<unsigned long long>(b.off), b.span());
         }

@@ -4192,15 +4192,11 @@ void ItemGetProbe() {
     static bool hooked = false;
     if (!hooked) {
         hooked = true;
-        HookPrologue(0x1bfb2a0, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53},
-                     &HudTickEntry, "HUD tick (item-get probe)");
-        HookPrologue(0x1c02290, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53},
-                     &ItemRowEntry, "GetItemList row (item-get probe)");
-        HookPrologue(0x1bf7c20, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53},
-                     &HudUpdateEntry, "ingameTop update (item-get probe)");
+        HookPrologue(coop::sites::kHUDTickItemGetProbe, &HudTickEntry);
+        HookPrologue(coop::sites::kGetItemListRowItemGetProbe, &ItemRowEntry);
+        HookPrologue(coop::sites::kIngameTopUpdateItemGetProbe, &HudUpdateEntry);
         void* orig = nullptr;
-        if (ReplacePrologue(0x1f5e200, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53},
-                            reinterpret_cast<const void*>(&MovieLoadReplace), &orig, "menu movie load (item-get probe)")) {
+        if (ReplacePrologue(coop::sites::kMenuMovieLoadItemGetProbe, reinterpret_cast<const void*>(&MovieLoadReplace), &orig)) {
             g_movie_load_orig = reinterpret_cast<MovieLoadFn>(orig);
         }
     }
