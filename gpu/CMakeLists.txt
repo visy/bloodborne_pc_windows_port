@@ -1017,6 +1017,13 @@ foreach(fuzz_target party-fuzz party-security-test party-fuzz-ubsan)
     endif()
 endforeach()
 target_compile_definitions(party-security-test PRIVATE PARTY_FUZZ_QUICK)
+# The fuzzer counts allocations with its own operator new / delete. A Windows DLL does not pick that up, so with the
+# shared libstdc++ a block made on one side and freed on the other corrupts the heap: link it into these executables.
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    foreach(fuzz_target party-fuzz party-security-test party-fuzz-ubsan)
+        target_link_options(${fuzz_target} PRIVATE -static-libstdc++ -static-libgcc)
+    endforeach()
+endif()
 target_compile_options(party-fuzz-ubsan PRIVATE -fsanitize=undefined -fsanitize-undefined-trap-on-error
     -fno-sanitize-recover=all -D_GLIBCXX_ASSERTIONS -O1)
 target_link_options(party-fuzz-ubsan PRIVATE -fsanitize=undefined -fsanitize-undefined-trap-on-error)
