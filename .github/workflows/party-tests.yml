@@ -1,0 +1,65 @@
+# Party unit tests (GCC, as the game is built) and a short fuzz run (clang). No game files are used.
+name: party tests
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: git
+          pacboy: >-
+            gcc:p cmake:p ninja:p pkgconf:p python:p boost:p ffmpeg:p fmt:p glslang:p robin-map:p sdl3:p
+            spirv-headers:p vulkan-headers:p vulkan-loader:p vulkan-memory-allocator:p xxhash:p zlib-ng:p zstd:p zydis:p
+      - name: Patch FSR-Vulkan (as build.bat does)
+        run: |
+          for p in gpu/patches/fsr-vulkan/*.patch patches/fsr_vulkan_mingw.patch; do
+            [ -f "$p" ] && git -C gpu/third_party/fsr-vulkan apply "$PWD/$p" || true
+          done
+      - run: cmake -S gpu -B out/gpu -G Ninja -DBB_LTO=OFF
+      - run: python scripts/run_party_tests.py --build out/gpu
+
+  fuzz:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: git
+          pacboy: >-
+            clang:p compiler-rt:p cmake:p ninja:p pkgconf:p python:p boost:p ffmpeg:p fmt:p glslang:p robin-map:p sdl3:p
+            spirv-headers:p vulkan-headers:p vulkan-loader:p vulkan-memory-allocator:p xxhash:p zlib:p zstd:p zydis:p
+      - run: cmake -S gpu -B out/gpu -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DBB_LTO=OFF -DBB_PARTY_LIBFUZZER=ON
+      - run: ninja -C out/gpu party-lf
+      - run: python scripts/fuzz_party.py --build out/gpu --seconds 60
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-crashes
+          path: out/gpu/fuzz-crashes

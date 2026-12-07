@@ -29,6 +29,13 @@ All targets in one go (a nightly or pre-release run):
 
     python scripts/fuzz_party.py --build out/gpu --seconds 300
 
+## Unit tests and CI
+
+    python scripts/run_party_tests.py --build out/gpu
+
+`.github/workflows/party-tests.yml` runs the unit tests (UCRT64 GCC) and every fuzz target for a minute (CLANG64) on pull
+requests.
+
 ## A crash
 
 libFuzzer writes `crash-<hash>`. Run the same binary with that file to reproduce it. After the fix,
