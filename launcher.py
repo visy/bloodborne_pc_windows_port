@@ -7285,6 +7285,27 @@ class BloodborneLauncher(tk.Tk):
         self.log("[PRE-LAUNCH] Old bbport.exe terminated.")
         return False
 
+    def log_coop_check(self, game_dir: Path):
+        """Party on: scripts/coop_check.py's lines and fingerprint in the launcher log before the start. Log only: it
+        never stops a launch (verify_prelaunch already refuses a wrong game)."""
+        mode = self.party_mode()
+        if mode not in ("host", "join"):
+            return
+        try:
+            scripts_dir = str(APP_DIR / "scripts")
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            import coop_check
+            result = coop_check.run(str(game_dir), str(APP_DIR / "user"), APP_DIR / "out",
+                                    party_port(self.party_port_var.get()), APP_DIR)
+            self.log(f"[CO-OP CHECK] fingerprint: {coop_check.fingerprint_line(result['fingerprint'])}")
+            for check in result["checks"]:
+                self.log(f"[CO-OP CHECK] [{check['status'].upper()}] {check['id']}: {check['what']}")
+                if check["fix"] and check["status"] in (coop_check.WARN, coop_check.FAIL):
+                    self.log(f"[CO-OP CHECK]        fix: {check['fix']}")
+        except Exception as ex:  # a report only
+            self.log(f"[CO-OP CHECK] skipped: {ex}")
+
     def warn_patch_party_overlap(self):
         """Party on: log the enabled patches that write the same bytes as a "Party: " patch (e.g. a 60 FPS++ of another
         patch list vs "Party: Fast rejoin"). The party patches win at build time; the player should know."""
@@ -7368,6 +7389,8 @@ class BloodborneLauncher(tk.Tk):
             self.log(f"  {line}")
         self.warn_unclean_eboot(game_dir)
         self.warn_patch_party_overlap()
+        if not warper:
+            self.log_coop_check(game_dir)
         for name, stats in import_dropped_caches():
             if stats is None:
                 self.log(f"Shader cache {name} in {cache_import_dir()}: not a cache archive (renamed .bad)")

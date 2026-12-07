@@ -28,3 +28,5 @@ Not done here: running it from the launcher's Play button. `launcher.py` already
 next to it, as a warning that lets the player go on.
 
 Tests: `tests/test_coop_check.py` (fixture folders: clean, wrong eboot, overlapping patch, broken save, busy port).
+
+The launcher logs the same lines (`[CO-OP CHECK]`) when PLAY is pressed in a party mode. It never blocks the start.
