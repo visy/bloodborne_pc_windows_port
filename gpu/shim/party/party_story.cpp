@@ -1079,7 +1079,7 @@ using i64 = std::int64_t;
 using ull = unsigned long long;
 using Clock = std::chrono::steady_clock;
 
-constexpr u64 kRemoHandler = 0x17c53b0;  // bank-2002 EMEVD handler (this, SprjEmkEventIns*)
+constexpr u64 kRemoHandler = sites::kStoryRemo.off;  // bank-2002 EMEVD handler (this, SprjEmkEventIns*)
 constexpr u64 kPlayRemo = 0x131a9f0;     // (unused, remo id, mode, a4, a5, player) -> al
 // 2002[6]'s call (0x17C5853): (unused, remo id, mode, &packed map, point, 0, [0, player, tod]) -> al
 constexpr u64 kPlayRemoWarpTod = 0x131bc10;
@@ -1775,9 +1775,7 @@ void InstallStoryHooks() {
     }
     // push rbp; mov rbp, rsp; push r15, r14, r13, r12, rbx; sub rsp, 0x68 (17 bytes; next is the
     // rip-relative stack-guard load).
-    HookPrologue(kRemoHandler,
-                 {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x68},
-                 &RemoHandlerEntry, "story capture (EMEVD bank 2002 handler)");
+    HookPrologue(sites::kStoryRemo, &RemoHandlerEntry);
     ParseTest();
     LoadSidecar();
     g_story_on = true;

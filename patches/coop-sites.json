@@ -11,6 +11,14 @@
     {"name": "progress: EMEVD EndOrRestart", "feature": "progress", "kind": "prologue", "off": 19845376, "len": 6, "required": false, "bytes": "554889e54157", "target": 0},
     {"name": "item award (0x17DDC50)", "feature": "items", "kind": "replace", "off": 25025616, "len": 13, "required": true, "bytes": "554889e5415741564155415453", "target": 0},
     {"name": "item give log (0x17D89F0)", "feature": "items", "kind": "prologue", "off": 25004528, "len": 13, "required": false, "bytes": "554889e5415741564155415453", "target": 0},
-    {"name": "summoned key view (0x1937A97)", "feature": "items", "kind": "call", "off": 26442391, "len": 5, "required": false, "bytes": "", "target": 28071424}
+    {"name": "summoned key view (0x1937A97)", "feature": "items", "kind": "call", "off": 26442391, "len": 5, "required": false, "bytes": "", "target": 28071424},
+    {"name": "enemy AI: NpcIns::SetManipulator (lone guest)", "feature": "enemy AI", "kind": "replace", "off": 26109248, "len": 6, "required": true, "bytes": "554889e54157", "target": 0},
+    {"name": "party boss clear watch", "feature": "boss clear", "kind": "call", "off": 20466578, "len": 5, "required": true, "bytes": "", "target": 20141056},
+    {"name": "story capture (EMEVD bank 2002 handler)", "feature": "story", "kind": "prologue", "off": 24925104, "len": 17, "required": true, "bytes": "554889e54157415641554154534883ec68", "target": 0},
+    {"name": "NPC talk line (observer)", "feature": "NPC talk", "kind": "prologue", "off": 33853808, "len": 18, "required": true, "bytes": "554889e5415741564154534881ec70010000", "target": 0},
+    {"name": "talk command switch (observer)", "feature": "NPC talk", "kind": "prologue", "off": 33816528, "len": 20, "required": false, "bytes": "554889e54157415641554154534881ecc8030000", "target": 0},
+    {"name": "enemy drop roll", "feature": "drop roll", "kind": "replace", "off": 25022640, "len": 13, "required": true, "bytes": "554889e5415741564155415453", "target": 0},
+    {"name": "lot roll request (shared drop discovery)", "feature": "drop roll", "kind": "prologue", "off": 27832448, "len": 13, "required": false, "bytes": "554889e5415741564155415453", "target": 0},
+    {"name": "drop insert (shared drop log)", "feature": "drop roll", "kind": "prologue", "off": 24990496, "len": 13, "required": false, "bytes": "554889e5415741564155415453", "target": 0}
   ]
 }
