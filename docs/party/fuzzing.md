@@ -25,6 +25,10 @@ progress hostsvc. `linkhost` and `linkguest` drive real sockets and threads and 
 `party-fuzz`. `udp`, `travel`, `story` and `hostsvc` keep state between inputs (as in
 `party-fuzz`), so a crash there may need more than its last input to reproduce.
 
+All targets in one go (a nightly or pre-release run):
+
+    python scripts/fuzz_party.py --build out/gpu --seconds 300
+
 ## A crash
 
 libFuzzer writes `crash-<hash>`. Run the same binary with that file to reproduce it. After the fix,
