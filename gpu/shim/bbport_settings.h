@@ -300,6 +300,9 @@ struct Values {
     /// I7/E3 map markers: a spot a player puts on the in-game map (right click / R3 / P) is seen on every party
     /// member's map (party_ping.h; ini party_map_marks; env BB_PARTY_MAP_MARKS=0/1 over it; off by default, 0.8.0). Live.
     std::atomic<bool> party_map_marks{false};
+    /// Host: the log names a member whose vitals no unmodified game shows (party/party_cheat_watch.h; ini party_cheat_watch;
+    /// env BB_PARTY_CHEAT_WATCH=0/1 over it; off by default). Report only, never kicks. Read when the host starts.
+    std::atomic<bool> party_cheat_watch{false};
     /// I2: every party member on this map drawn through walls as a small marker with its distance
     /// in its colour (ini party_through_walls; off by default: busy next to the name plates). Live.
     std::atomic<bool> party_through_walls{false};
