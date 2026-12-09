@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdlib>
 #include "common/assert.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/videoout/buffer.h"
@@ -9,6 +10,7 @@
 #include "video_core/texture_cache/host_compatibility.h"
 #include "bbport_settings.h"
 #include "video_core/texture_cache/image_info.h"
+#include "video_core/texture_cache/gc_policy.h"
 #include "video_core/texture_cache/tile.h"
 
 namespace VideoCore {
@@ -349,7 +351,14 @@ ImageInfo ImageInfo::Reduced(u32 skip) const {
 u32 TextureQualitySkip(int quality, u64 vram_budget) {
     if (quality == BbSettings::TqAuto) {
         // Half on cards with a 3 GB budget or less; the GC's own low-VRAM marks (<= 4 GB) are separate.
-        quality = vram_budget <= (3ull << 30) ? BbSettings::TqHalf : BbSettings::TqFull;
+        // vram083: and on 4 GB cards (3.16 / 3.87 / 4.0 GB heaps in player logs): full textures plus the
+        // game's data filled their video memory and the driver spilled it into system memory (6-45 FPS).
+        // BB_AUTO_HALF_MAX_MB=3072 gives the old limit back, =0 never halves in auto.
+        static const u64 half_max = [] {
+            const char* env = std::getenv("BB_AUTO_HALF_MAX_MB");
+            return (env && *env ? std::strtoull(env, nullptr, 10) : 4352ull) << 20;
+        }();
+        quality = GcPolicy::AutoHalf(vram_budget, half_max) ? BbSettings::TqHalf : BbSettings::TqFull;
     }
     return quality == BbSettings::TqQuarter ? 2 : quality == BbSettings::TqHalf ? 1 : 0;
 }

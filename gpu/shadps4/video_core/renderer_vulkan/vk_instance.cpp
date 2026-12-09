@@ -1150,7 +1150,17 @@ void Instance::CollectPhysicalMemoryInfo() {
         // If memory budget is not supported, use the size of the heap as the budget.
         total_memory_budget += memory_props.memoryHeaps[i].size;
     }
-    total_local_memory = local_memory;
+    // BB_VRAM_HEAP_MB=N (tests, with BB_VRAM_LIMIT_MB): the card's own memory taken as N MiB too, so a
+    // 3.16 GB card whose driver budget is 2.6 GB is BB_VRAM_HEAP_MB=3236 BB_VRAM_LIMIT_MB=2620.
+    static const u64 heap_limit = [] {
+        const char* env = std::getenv("BB_VRAM_HEAP_MB");
+        const u64 mib = env && *env ? std::strtoull(env, nullptr, 10) : 0;
+        if (mib != 0) {
+            std::printf("GPU: VRAM heap taken as %llu MiB (BB_VRAM_HEAP_MB)\n", (unsigned long long)mib);
+        }
+        return mib << 20;
+    }();
+    total_local_memory = heap_limit != 0 ? std::min(local_memory, heap_limit) : local_memory;
     if (VramLimit() != 0) {
         total_memory_budget = std::min(total_memory_budget, VramLimit());
     }

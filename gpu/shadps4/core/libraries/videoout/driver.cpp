@@ -440,6 +440,24 @@ static void PrintMemory() {
                 (unsigned long long)(BbStats::gc_trigger_bytes.load() >> 20),
                 (unsigned long long)BbStats::gc_freed_images.exchange(0),
                 (unsigned long long)BbStats::gc_kept_images.exchange(0));
+    // BB_VRAM_LOG=1 (diagnostics, off by default): where the collector's marks sit and what the
+    // full-budget paths did, the lines to read a small card's frame time against.
+    static const bool vram_log = [] {
+        const char* env = std::getenv("BB_VRAM_LOG");
+        return env && env[0] == '1';
+    }();
+    if (vram_log) {
+        std::printf("VRAM log: usage %llu MiB, marks trigger %llu soft %llu hard %llu, level %u; "
+                    "images made after freeing textures %llu (%llu MiB freed), past the budget %llu\n",
+                    (unsigned long long)(BbStats::gc_used_bytes.load() >> 20),
+                    (unsigned long long)(BbStats::gc_trigger_bytes.load() >> 20),
+                    (unsigned long long)(BbStats::gc_pressure_bytes.load() >> 20),
+                    (unsigned long long)(BbStats::gc_critical_bytes.load() >> 20),
+                    BbStats::gc_level.load(),
+                    (unsigned long long)BbStats::vram_img_reclaimed.load(),
+                    (unsigned long long)BbStats::vram_img_reclaimed_mib.load(),
+                    (unsigned long long)BbStats::vram_img_over.load());
+    }
 }
 
 void VideoOutDriver::Flip(const Request& req) {

@@ -5,6 +5,8 @@
 #include <xxhash.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <array>
 #include <unordered_map>
 #include <vector>
@@ -124,7 +126,7 @@ TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler&
         const int quality = BbSettings::Get().texture_quality.load(std::memory_order_relaxed);
         u64 decide_mem = instance.GetDeviceLocalMemory() ? instance.GetDeviceLocalMemory()
                                                          : instance.GetTotalMemoryBudget();
-        if (std::getenv("BB_VRAM_LIMIT_MB")) {
+        if (std::getenv("BB_VRAM_LIMIT_MB") && !std::getenv("BB_VRAM_HEAP_MB")) {
             decide_mem = std::min(decide_mem, instance.GetTotalMemoryBudget());
         }
         texture_skip_wanted = TextureQualitySkip(quality, decide_mem);
@@ -1788,6 +1790,15 @@ void TextureCache::GarbageCollectImages() {
                 !forced && is_low_vram && local_mem > 0 && !instance.IsIntegrated()
                     ? local_mem
                     : driver_budget;
+            // vram083 (GcPolicy::LowVramBase): the budget the driver gives now, not the heap's size.
+            // BB_GC_LOW_HEAP=1 restores the heap.
+            static const bool low_heap = [] {
+                const char* env = std::getenv("BB_GC_LOW_HEAP");
+                return env && env[0] == '1';
+            }();
+            if (!forced && is_low_vram && !instance.IsIntegrated() && local_mem > 0) {
+                base = GcPolicy::LowVramBase(local_mem, driver_budget, low_heap);
+            }
             // bbport leak081c: a cap on the collector's budget. On a large card the marks sat at
             // 70 % of 8+ GB and never fired in a 45 minute route while the cache grew by ~70 MiB per
             // area cycle (private / GPU memory +0.9 GB an hour). BB_GC_BUDGET_CAP_MB tunes the cap
@@ -2162,6 +2173,48 @@ ImageId TextureCache::InsertImage(const ImageInfo& info) {
     const ImageId image_id = slot_images.insert(instance, runtime, slot_image_views, info);
     if (!slot_images[image_id].allocation_failed) [[likely]] {
         return image_id;
+    }
+    if (slot_images[image_id].allocation_over_budget) {
+        // bbport vram083: the card's budget is full and the driver would keep this image in
+        // system memory, read over PCIe (a 3-4 GB card at 6-45 FPS for the rest of the area).
+        // Unused textures go first, more each round; only when none can, the image is made past
+        // the budget (BB_VRAM_RECLAIM=0: always the driver's spill).
+        static std::atomic<u64> nothing_until_ms{0};
+        auto& made_over = BbStats::vram_img_over;
+        auto& made_within = BbStats::vram_img_reclaimed;
+        const u64 now_ms = u64(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now().time_since_epoch())
+                                   .count());
+        if (now_ms >= nothing_until_ms.load(std::memory_order_relaxed)) {
+            u64 freed_first = 0;
+            const bool made = ReclaimAndRetry(
+                u64(info.guest_size) * 2,
+                [&](u64 want) { return ReclaimMemoryFor(info.guest_address, info.guest_size, want); },
+                [&] { return slot_images[image_id].RetryAllocation(false); }, freed_first);
+            if (made) {
+                BbStats::vram_img_reclaimed_mib.fetch_add(freed_first >> 20, std::memory_order_relaxed);
+                if (made_within.fetch_add(1, std::memory_order_relaxed) < 6) {
+                    std::printf("GPU: video memory full: %llu MiB of unused textures freed, a new "
+                                "%ux%u image stays within the budget\n",
+                                (unsigned long long)(freed_first >> 20), info.size.width,
+                                info.size.height);
+                    std::fflush(stdout);
+                }
+                return image_id;
+            }
+            if (freed_first == 0) {
+                nothing_until_ms.store(now_ms + 1000, std::memory_order_relaxed); // nothing to give for now
+            }
+        }
+        if (slot_images[image_id].RetryAllocation(true)) {
+            if (made_over.fetch_add(1, std::memory_order_relaxed) < 6) {
+                std::printf("GPU: video memory full: no unused texture to free, a new %ux%u image "
+                            "goes past the budget (the driver may keep it in system memory)\n",
+                            info.size.width, info.size.height);
+                std::fflush(stdout);
+            }
+            return image_id;
+        }
     }
     // bbport: the GPU has no memory left for it, past the driver's budget too (4 GB cards, on
     // entering a big area or the Hunter's Dream). Unused textures go at once, more each round,

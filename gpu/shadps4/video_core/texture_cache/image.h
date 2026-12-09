@@ -68,7 +68,10 @@ struct UniqueImage {
     void Create(const vk::ImageCreateInfo& image_ci);
     /// bbport: as Create, but false where the GPU has no memory left for the image (the
     /// texture cache frees unused images and tries again).
-    bool TryCreate(const vk::ImageCreateInfo& image_ci);
+    /// over_budget_ok false: no memory within the driver's budget is a failure too, where the
+    /// driver would keep the image in system memory (the caller frees textures and tries again,
+    /// then accepts over-budget memory).
+    bool TryCreate(const vk::ImageCreateInfo& image_ci, bool over_budget_ok = true);
 
     void Destroy();
 
@@ -148,7 +151,9 @@ struct Image {
     ImageView& FindView(const ImageViewInfo& view_info, bool ensure_guest_samples = true);
 
     /// bbport: creates the Vulkan image again after allocation_failed; false while no memory.
-    bool RetryAllocation();
+    bool RetryAllocation(bool over_budget_ok = true);
+    /// bbport: the image was not made because the card's budget is full (see TryCreate).
+    bool allocation_over_budget = false;
 
     using Barriers = boost::container::small_vector<vk::ImageMemoryBarrier2, 32>;
     void GetBarriers(Barriers& out_barriers, vk::ImageLayout dst_layout, vk::AccessFlags2 dst_mask,

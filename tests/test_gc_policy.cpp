@@ -31,6 +31,25 @@ int main() {
         assert(m.hard == 3000 * MiB - 160 * MiB);
         assert(m.soft == m.hard - 300 * MiB);
     }
+    // vram083: a 4 GB card whose driver gives this process 3367 MiB: the marks come from that, not
+    // from the 4096 MiB heap (hard 3367 - 168 = 3199, under the budget the driver enforces).
+    {
+        const u64 base = LowVramBase(4096 * MiB, 3367 * MiB, false);
+        assert(base == 3367 * MiB);
+        const Marks m = MarksFor(BudgetFor(base, 4096 * MiB));
+        assert(m.hard < 3367 * MiB && m.soft < m.hard);
+        assert(LowVramBase(4096 * MiB, 3367 * MiB, true) == 4096 * MiB);   // BB_GC_LOW_HEAP=1
+        assert(LowVramBase(4096 * MiB, 0, false) == 4096 * MiB);           // no budget from the driver
+        assert(LowVramBase(3236 * MiB, 4000 * MiB, false) == 3236 * MiB);  // never above the heap
+    }
+    // vram083: texture quality auto halves on the 3, 3.16, 3.87 and 4 GB cards, not on 6 GB.
+    {
+        const u64 limit = 4352 * MiB;
+        assert(AutoHalf(3072 * MiB, limit) && AutoHalf(3236 * MiB, limit));
+        assert(AutoHalf(3968 * MiB, limit) && AutoHalf(4096 * MiB, limit));
+        assert(!AutoHalf(5632 * MiB, limit) && !AutoHalf(6144 * MiB, limit));
+        assert(!AutoHalf(3236 * MiB, 3072 * MiB));   // BB_AUTO_HALF_MAX_MB=3072: the old limit
+    }
     // A tiny budget still orders the marks.
     {
         const Marks m = MarksFor(256 * MiB);

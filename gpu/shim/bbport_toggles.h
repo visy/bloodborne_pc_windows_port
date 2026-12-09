@@ -215,6 +215,9 @@ inline std::atomic<std::uint32_t> coarse_second{0};
 inline std::atomic<std::uint64_t> vram_idle_bytes{0}, vram_unmapped_bytes{0}, vram_chunks_freed_bytes{0};
 /// Residency chunks, chunks sent away (ProcessIdleBlocks), and their blocks that had to stay.
 inline std::atomic<std::uint64_t> residency_chunk_count{0}, evacuations{0}, evac_kept_gpu{0}, evac_kept_other{0};
+/// vram083: images made when the budget was full: after unused textures were freed / past the budget
+/// (the driver may keep them in system memory); MiB freed for them.
+inline std::atomic<std::uint64_t> vram_img_reclaimed{0}, vram_img_over{0}, vram_img_reclaimed_mib{0};
 /// Images the collector passed over (GPU-written, not evictable without memory pressure).
 inline std::atomic<std::uint64_t> gc_kept_images{0};
 /// The collector's work since the start (BB_FRAME_LOG: per frame): bytes of the images it freed,
