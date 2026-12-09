@@ -111,7 +111,7 @@ constexpr u64 kSlotBullet = 0x553e8d0;       // SprjBulletManager
 constexpr u64 kSlotNetSyncArg = 0x553b148;   // *(+0x20) third argument of 0x18F0DB0 / 0x18F0E80
 
 // ---- Functions ----
-constexpr u64 kBeginLeave = 0x1ed07a0;   // bool (SprjSessionManager*)
+constexpr u64 kBeginLeave = coop::sites::kB2LeaveTrace.off;   // bool (SprjSessionManager*)
 constexpr u64 kMultiPlayReset = 0x1e54830; // void (CSMultiPlayMan*)
 constexpr u64 kDropPresentation = 0x15bed10; // void (slots*)
 constexpr u64 kJoinStartLua = 0x1317780; // void (SprjLuaEventMan*)
@@ -669,7 +669,7 @@ bool SendHomeVeto(u64 site) {
 // BB_PARTY_HOSTDEAD_SKIP (test fixture): 0 = the game's HostDead on a guest too (K9 then drops
 // only the send-home, as before); N >= 2 = the game's for the first N - 1 host deaths of this run,
 // skipped from the Nth (a before / after in one session). Default 1: always skipped.
-constexpr u64 kHostDeadState = 0x1381870;
+constexpr u64 kHostDeadState = coop::sites::kB2K12GuestHostDeadState.off;
 void* g_hostdead_orig = nullptr;
 std::atomic<int> g_hostdead_runs{0};      // HostDead entries on a party guest (this process)
 std::atomic<double> g_hostdead_at{0};     // the last one (BB_HOSTDEAD_LOG)
@@ -8685,7 +8685,7 @@ void HostRestLoadTick(const GameSnapshot& s, double now) {
 // after a wipe load the host saw "The bell's resonance has beckoned Hunter1" (102001) again, and a
 // guest whose death B2 holds saw "You died. Returning to your world." (103100..103500) while it
 // stays. deathrules::HidePartyBanner decides; BB_PARTY_BANNERS=0: every banner as the game shows it.
-constexpr u64 kShowSummonMessage = 0x1bffe80;
+constexpr u64 kShowSummonMessage = coop::sites::kPartyBannerFilter.off;
 void InstallCall(u64 off, u64 target, const void* handler, const char* name);
 using ShowMsgFn = void(BB_COOP_SYSV*)(u32, u32);
 void* g_show_msg_orig = nullptr;
@@ -8742,9 +8742,7 @@ void InstallBannerFilter() {
         return;
     }
     InstallCall(kJoinBannerTail, 0x196f360, reinterpret_cast<const void*>(&JoinBannerTail), "party join banner filter");
-    if (ReplacePrologue(kShowSummonMessage, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57},
-                        reinterpret_cast<const void*>(&ShowMsgEntry), &g_show_msg_orig,
-                        "party banner filter (0x1BFFE80)")) {
+    if (ReplacePrologue(coop::sites::kPartyBannerFilter, reinterpret_cast<const void*>(&ShowMsgEntry), &g_show_msg_orig)) {
         return;
     }
     g_show_msg_orig = nullptr;
@@ -12971,9 +12969,7 @@ void InstallOwnWorldTypeGuard() {
         return;
     }
     done = true;
-    if (!HookPrologue(0x1939470, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83,
-                                  0xec, 0x18, 0x49, 0x89, 0xfe},
-                      &OwnWorldTypeHook, "own-world chr type (MoveMapStep step 0x1939470)")) {
+    if (!HookPrologue(coop::sites::kOwnWorldChrTypeMoveMapStepStep0x1939470, &OwnWorldTypeHook)) {
         Log("own-world chr type guard: NOT installed (bytes differ)");
     }
 }
@@ -13014,30 +13010,24 @@ void Init() {
     InstallCall(kFarewellCall, kLuaEventSchedule, reinterpret_cast<const void*>(&BossFarewellHook),
                 "B2 K10c boss-clear farewell message (guest)");
     // Not B2-specific (B1 bell joins stream too): installed whenever B2 is.
-    if (!HookPrologue(0x18cb0e0, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81,
-                                  0xec, 0xf8, 0x07, 0x00, 0x00},
-                      &ChrPreStepHook, "remote chr stale map hit guard (0x18CB0E0)")) {
+    if (!HookPrologue(coop::sites::kRemoteChrStaleMapHitGuard, &ChrPreStepHook)) {
         Log("remote chr stale map hit guard: NOT installed (bytes differ)");
     }
     {
         const char* off = std::getenv("BB_PARTY_NPC_HOSTILE");
         if (!(off && off[0] == '0') &&
-            !ReplacePrologue(0x13d5190, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56},
-                             reinterpret_cast<const void*>(&DamageRecordHook), &g_dmgrec_orig,
-                             "guest blows in the host's damage records (0x13D5190)")) {
+            !ReplacePrologue(coop::sites::kGuestBlowsInTheHostSDamageRecords, reinterpret_cast<const void*>(&DamageRecordHook), &g_dmgrec_orig)) {
             g_dmgrec_orig = nullptr;
             Log("guest blows in the host's damage records: NOT installed (bytes differ)");
         }
     }
     // The stale boss clear on a summoned guest (BlockClear2's entry: push rbp; mov rbp, rsp; push r15).
-    if (!ReplacePrologue(0x13849a0, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57}, reinterpret_cast<const void*>(&BlockClear2Hook),
-                         &g_block_clear_orig, "B2 stale boss clear (BlockClear2 0x13849A0)")) {
+    if (!ReplacePrologue(coop::sites::kB2StaleBossClearBlockClear20x13849A0, reinterpret_cast<const void*>(&BlockClear2Hook), &g_block_clear_orig)) {
         g_block_clear_orig = nullptr;
         Log("stale boss clear guard: NOT installed (bytes differ)");
     }
     // K12: the guest's HostDead state (push rbp; mov rbp, rsp; push r15: 6 bytes, position-independent).
-    if (!ReplacePrologue(kHostDeadState, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57}, reinterpret_cast<const void*>(&HostDeadHook),
-                         &g_hostdead_orig, "B2 K12 guest HostDead state (0x1381870)")) {
+    if (!ReplacePrologue(coop::sites::kB2K12GuestHostDeadState, reinterpret_cast<const void*>(&HostDeadHook), &g_hostdead_orig)) {
         g_hostdead_orig = nullptr;
         Log("K12: guest HostDead state hook NOT installed (bytes differ)");
     }
@@ -13046,8 +13036,7 @@ void Init() {
     SetHostDeathIntercept(&HostDeathIntercept);
     // Every BeginLeaveSession with a session logs its caller (which game path ends a party).
     // push rbp; mov rbp, rsp; push r15 (6 bytes, position-independent).
-    if (!ReplacePrologue(kBeginLeave, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57},
-                         reinterpret_cast<const void*>(&LeaveEntryHook), &g_leave_orig, "B2 leave trace (0x1ED07A0)")) {
+    if (!ReplacePrologue(coop::sites::kB2LeaveTrace, reinterpret_cast<const void*>(&LeaveEntryHook), &g_leave_orig)) {
         g_leave_orig = nullptr;
     }
     InstallCall(0x17851ce, 0x13beca0, reinterpret_cast<const void*>(&FlagApplyHook), "B2 K11 flag snapshot apply");
@@ -13058,15 +13047,13 @@ void Init() {
     // the session). Idea from deadinside's BBSC notes (docs/upstream/deadinside_0.6-pre1.md).
     // BB_PARTY_SEND_QUEUE_LIMIT=0: the game's 1001.
     if (!(std::getenv("BB_PARTY_SEND_QUEUE_LIMIT") && std::getenv("BB_PARTY_SEND_QUEUE_LIMIT")[0] == '0')) {
-        PatchBytes(0x17897ae, {0xe9, 0x03, 0x00, 0x00}, {0x30, 0x75, 0x00, 0x00},
-                   "F5 send queue limit 1001 -> 30000 (irregular leave)");
+        PatchBytes(coop::sites::kF5SendQueueLimit100130000IrregularLeave);
     }
     InstallSummonPickupRegion();
     InstallEmptyStainSkip();
     SetEmevdSkipPredicate(&ClientIntroSkip);
     if (std::getenv("BB_PARTY_TEST_FORCE_WAIT") &&
-        !HookPrologue(0x12ecdc0, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53}, &EventStepPre,
-                      "EMEVD event step (test aid BB_PARTY_TEST_FORCE_WAIT)")) {
+        !HookPrologue(coop::sites::kEMEVDEventStepTestAidBBPARTYTESTFORCEWAIT, &EventStepPre)) {
         Log("EMEVD event step hook: NOT installed (bytes differ)");
     }
     SetSameMapWarp(&SameMapLampWarp);

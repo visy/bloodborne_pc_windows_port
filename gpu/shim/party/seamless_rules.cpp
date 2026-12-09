@@ -438,7 +438,7 @@ bool ApplyParamRules() {
 // Event: +0x28 i32 event id, +0x68 map id, +0xa0 instruction index, +0xa8 EVD runtime data,
 // +0xb0 the instruction record {i32 bank, i32 id, u32 argument size, pad, i64 argument offset},
 // +0xb8 the copied arguments (else EVD base + *(base + 0x78) + argument offset).
-constexpr u64 kEmevdDispatch = 0x17b93a0;
+constexpr u64 kEmevdDispatch = coop::sites::kEMEVDInstructionDispatchFilter.off;
 
 using DispatchFn = u8(BB_COOP_SYSV*)(u64 self, u64 event, float dt);
 DispatchFn g_dispatch_original = nullptr;
@@ -960,8 +960,7 @@ bool EnsureEmevdFilter() {
     }
     // push rbp; mov rbp, rsp; push rbx; push rax - 6 bytes, no relative operands.
     void* original = nullptr;
-    if (!ReplacePrologue(kEmevdDispatch, {0x55, 0x48, 0x89, 0xe5, 0x53, 0x50},
-                         reinterpret_cast<const void*>(&EmevdDispatch), &original, "EMEVD instruction dispatch filter")) {
+    if (!ReplacePrologue(coop::sites::kEMEVDInstructionDispatchFilter, reinterpret_cast<const void*>(&EmevdDispatch), &original)) {
         return false;
     }
     g_dispatch_original = reinterpret_cast<DispatchFn>(original);
