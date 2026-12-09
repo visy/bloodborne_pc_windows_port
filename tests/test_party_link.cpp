@@ -1282,6 +1282,47 @@ static void test_frame_limits() {
     std::printf("  frame limits ok\n");
 }
 
+// A joiner with no token must not take a kept member's slot by name alone; a kick also bans the address.
+static void test_name_resume_and_bans() {
+    using Ip = std::array<std::uint8_t, 4>;
+    const Ip a{203, 0, 113, 7}, b{198, 51, 100, 9}, none{};
+    CHECK(name_resume_ok(false, false, a, a, false));    // the same address (a restarted guest)
+    CHECK(!name_resume_ok(false, false, a, b, false));   // another address: no
+    CHECK(!name_resume_ok(false, false, none, a, false));  // no address kept, not restored
+    CHECK(name_resume_ok(true, false, none, b, false));  // restored after a host restart: from anywhere
+    CHECK(name_resume_ok(false, true, a, a, true));      // old connection silent, same address
+    CHECK(!name_resume_ok(false, true, a, a, false));
+    CHECK(!name_resume_ok(false, true, a, b, true));
+    CHECK(ban_worthy_ip(a) && ban_worthy_ip(b));
+    CHECK(!ban_worthy_ip(none));
+    CHECK(!ban_worthy_ip(Ip{127, 0, 0, 1}) && !ban_worthy_ip(Ip{10, 8, 0, 2}) && !ban_worthy_ip(Ip{192, 168, 1, 5}));
+    CHECK(!ban_worthy_ip(Ip{172, 16, 0, 1}) && !ban_worthy_ip(Ip{172, 31, 9, 9}) && ban_worthy_ip(Ip{172, 32, 0, 1}));
+    CHECK(!ban_worthy_ip(Ip{169, 254, 1, 1}) && !ban_worthy_ip(Ip{100, 64, 0, 1}) && !ban_worthy_ip(Ip{224, 0, 0, 1}));
+    // live: a kick on loopback bans the name, not the address (loopback is never banned), so another name joins
+    Recorder hr;
+    PartyLink host(base_cfg("Host", ""), recorder_callbacks(hr, "host"));
+    std::string err;
+    CHECK(host.start_host(&err));
+    LinkCallbacks cbn;
+    PartyLink al(base_cfg("Alice", ""), cbn);
+    CHECK(al.start_guest("127.0.0.1", host.bound_port(), &err));
+    CHECK(al.wait_connected(5000));
+    CHECK(host.kick_name("Alice"));
+    CHECK(al.wait_state(LinkState::Rejected, 3000));
+    PartyLink carol(base_cfg("Carol", ""), cbn);
+    CHECK(carol.start_guest("127.0.0.1", host.bound_port(), &err));
+    CHECK(carol.wait_connected(5000));
+    CHECK(host.is_banned("Alice") && !host.is_banned("Carol"));
+    PartyLink carol2(base_cfg("Carol", ""), cbn);  // a live member's name is refused to a second joiner
+    CHECK(carol2.start_guest("127.0.0.1", host.bound_port(), &err));
+    CHECK(carol2.wait_state(LinkState::Rejected, 5000) && carol2.reject_code() == RejectCode::Name);
+    carol.stop();
+    carol2.stop();
+    al.stop();
+    host.stop();
+    std::printf("  name resume and bans ok\n");
+}
+
 static void test_kick() {
     Recorder hr;
     PartyLink host(base_cfg("Host", ""), recorder_callbacks(hr, "host"));
@@ -2194,6 +2235,8 @@ int main() {
     test_frame_limits();
     std::printf("kick by name\n");
     test_kick();
+    std::printf("name resume and bans\n");
+    test_name_resume_and_bans();
     std::printf("invasions: the invader admission path and its role limits\n");
     test_invader();
     test_invader_b2_filter();
