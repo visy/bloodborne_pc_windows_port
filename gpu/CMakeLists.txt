@@ -667,6 +667,11 @@ set_target_properties(party-link-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OF
 if (WIN32)
     target_link_libraries(party-link-test PRIVATE ws2_32 iphlpapi ole32 oleaut32)
 endif()
+# Cheat watch (report only): ninja -C out/gpu party-cheat-watch-test
+add_executable(party-cheat-watch-test EXCLUDE_FROM_ALL ../tests/test_party_cheat_watch.cpp)
+target_compile_options(party-cheat-watch-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(party-cheat-watch-test PRIVATE shim)
+set_target_properties(party-cheat-watch-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
 # NAT traversal (F2): the NAT model against simulated NATs, the netsim NAT kinds, the DHT
 # rendezvous (fake DHT nodes on loopback only) and the route table (member relay, IPv6; 0.7.1).
 # ninja -C out/gpu party-nat-test
@@ -680,6 +685,23 @@ set_target_properties(party-nat-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF
 if (WIN32)
     target_link_libraries(party-nat-test PRIVATE ws2_32 iphlpapi ole32 oleaut32)
 endif()
+# B2's peer event ops and which role may receive them (shim/party/party_b2_ops.h). ninja -C out/gpu party-b2-ops-test
+add_executable(party-b2-ops-test EXCLUDE_FROM_ALL ../tests/test_party_b2_ops.cpp)
+target_include_directories(party-b2-ops-test PRIVATE shim)
+target_compile_options(party-b2-ops-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+set_target_properties(party-b2-ops-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+# The co-op hook site table (shim/party/coop_sites.h, patches/coop-sites.json) and, with BB_TEST_EBOOT, the game.
+# ninja -C out/gpu coop-sites-test
+add_executable(coop-sites-test EXCLUDE_FROM_ALL ../tests/test_coop_sites.cpp)
+target_include_directories(coop-sites-test PRIVATE shim)
+target_compile_definitions(coop-sites-test PRIVATE COOP_SITES_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../patches/coop-sites.json")
+target_compile_options(coop-sites-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+set_target_properties(coop-sites-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+# The party port's game-datagram gate (shim/net/party_game_admit.h). ninja -C out/gpu game-admit-test
+add_executable(game-admit-test EXCLUDE_FROM_ALL ../tests/test_game_admit.cpp)
+target_include_directories(game-admit-test PRIVATE shim)
+target_compile_options(game-admit-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+set_target_properties(game-admit-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
 # Stale collision records on remote players (ChrPreStepHook): NPCs and the local player untouched.
 # ninja -C out/gpu party-collision-test
 add_executable(party-collision-test EXCLUDE_FROM_ALL ../tests/test_party_collision.cpp)
@@ -990,6 +1012,15 @@ set(PARTY_FUZZ_SOURCES ../tests/party_fuzz.cpp ${PARTY_NET_SOURCES} ${PARTY_LINK
     shim/party/party_chalice.cpp shim/party/party_droproll.cpp shim/party/party_dsummon.cpp
     shim/party/party_desync.cpp shim/party/party_npctalk.cpp shim/party/party_ping.cpp
     shim/party/party_gestures.cpp shim/party/party_rdv.cpp)
+# The repo root, for "src/..." includes. clang's libc++ includes <version>, which on a
+# case-insensitive file system -I.. resolves to the repo's VERSION file: quote includes only.
+function(bb_fuzz_repo_root target)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(${target} PRIVATE "SHELL:-iquote ${CMAKE_CURRENT_SOURCE_DIR}/..")
+    else()
+        target_include_directories(${target} PRIVATE ..)
+    endif()
+endfunction()
 foreach(fuzz_target party-fuzz party-security-test party-fuzz-ubsan)
     add_executable(${fuzz_target} EXCLUDE_FROM_ALL ${PARTY_FUZZ_SOURCES})
     target_compile_definitions(${fuzz_target} PRIVATE BB_PARTY_TRAVEL_NO_GAME BB_PARTY_STORY_NO_GAME
@@ -997,16 +1028,80 @@ foreach(fuzz_target party-fuzz party-security-test party-fuzz-ubsan)
         BB_PARTY_WORLDACT_NO_GAME BB_PARTY_CHALICE_NO_GAME BB_PARTY_DROPROLL_NO_GAME BB_PARTY_NPCTALK_NO_GAME
         BB_PARTY_GESTURES_NO_GAME)
     target_compile_options(${fuzz_target} PRIVATE -UNDEBUG -Wall -Wextra)
-    target_include_directories(${fuzz_target} PRIVATE shim shim/net ..)
+    target_include_directories(${fuzz_target} PRIVATE shim shim/net)
+    bb_fuzz_repo_root(${fuzz_target})
+    target_compile_definitions(${fuzz_target} PRIVATE
+        PARTY_FUZZ_REGRESSIONS="${CMAKE_CURRENT_SOURCE_DIR}/../tests/fuzz/regressions")
     set_target_properties(${fuzz_target} PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+    if (MINGW AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        # The harness replaces operator new / delete to cap allocations. With libc++ as a DLL the
+        # DLL keeps its own, and memory crosses between the two: heap corruption at start.
+        target_link_options(${fuzz_target} PRIVATE -static)
+    endif()
     if (WIN32)
         target_link_libraries(${fuzz_target} PRIVATE ws2_32 iphlpapi synchronization ole32 oleaut32)
     endif()
 endforeach()
 target_compile_definitions(party-security-test PRIVATE PARTY_FUZZ_QUICK)
+# The fuzzer counts allocations with its own operator new / delete. A Windows DLL does not pick that up, so with the
+# shared libstdc++ a block made on one side and freed on the other corrupts the heap: link it into these executables.
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    foreach(fuzz_target party-fuzz party-security-test party-fuzz-ubsan)
+        target_link_options(${fuzz_target} PRIVATE -static-libstdc++ -static-libgcc)
+    endforeach()
+endif()
 target_compile_options(party-fuzz-ubsan PRIVATE -fsanitize=undefined -fsanitize-undefined-trap-on-error
     -fno-sanitize-recover=all -D_GLIBCXX_ASSERTIONS -O1)
 target_link_options(party-fuzz-ubsan PRIVATE -fsanitize=undefined -fsanitize-undefined-trap-on-error)
+# libc++ (CLANG64) ignores _GLIBCXX_ASSERTIONS; this is its bounds checking.
+target_compile_definitions(party-fuzz-ubsan PRIVATE _LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG)
+
+# Coverage-guided fuzzing with AddressSanitizer + UBSan, one binary per target (clang only):
+#   cmake -DBB_PARTY_LIBFUZZER=ON ... && ninja party-lf
+option(BB_PARTY_LIBFUZZER "libFuzzer + ASan + UBSan party fuzzers (clang)" OFF)
+if (BB_PARTY_LIBFUZZER)
+    if (NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "BB_PARTY_LIBFUZZER needs clang")
+    endif()
+    set(lf_flags -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g -O1)
+    if (MINGW)
+        # clang refuses -fsanitize=fuzzer for windows-gnu, but its runtime library ships: ask for
+        # the coverage instrumentation by hand and link the library.
+        set(lf_cover -fsanitize-coverage=inline-8bit-counters,pc-table,trace-cmp,indirect-calls)
+        execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-resource-dir
+            OUTPUT_VARIABLE lf_resource OUTPUT_STRIP_TRAILING_WHITESPACE)
+        file(TO_CMAKE_PATH "${lf_resource}" lf_resource)
+        set(lf_runtime "${lf_resource}/lib/windows/libclang_rt.fuzzer-x86_64.a")
+        if (NOT EXISTS "${lf_runtime}")
+            message(FATAL_ERROR "libFuzzer runtime not found: ${lf_runtime}")
+        endif()
+    else()
+        set(lf_cover -fsanitize=fuzzer-no-link)
+        set(lf_runtime -fsanitize=fuzzer)
+    endif()
+    add_library(party-lf-core OBJECT EXCLUDE_FROM_ALL ${PARTY_FUZZ_SOURCES})
+    target_compile_definitions(party-lf-core PRIVATE BB_PARTY_LIBFUZZER
+        $<TARGET_PROPERTY:party-fuzz,COMPILE_DEFINITIONS>
+        _GLIBCXX_ASSERTIONS _LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG)
+    target_compile_options(party-lf-core PRIVATE -UNDEBUG -Wall -Wextra ${lf_flags} ${lf_cover})
+    target_include_directories(party-lf-core PRIVATE shim shim/net)
+    bb_fuzz_repo_root(party-lf-core)
+    set_target_properties(party-lf-core PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+    add_custom_target(party-lf)
+    # linkhost and linkguest (real sockets and threads) stay in party-fuzz.
+    foreach(t json code lan addr rules rdv stun udp travel story items phantom lamp peerev balance progress hostsvc b2ops)
+        file(CONFIGURE OUTPUT party-lf/${t}.cpp CONTENT "extern \"C\" const char* const party_lf_target = \"${t}\";\n")
+        add_executable(party-lf-${t} EXCLUDE_FROM_ALL ${CMAKE_CURRENT_BINARY_DIR}/party-lf/${t}.cpp
+            $<TARGET_OBJECTS:party-lf-core>)
+        target_link_options(party-lf-${t} PRIVATE -fsanitize=address,undefined)
+        target_link_libraries(party-lf-${t} PRIVATE ${lf_runtime})
+        if (WIN32)
+            target_link_libraries(party-lf-${t} PRIVATE ws2_32 iphlpapi synchronization ole32 oleaut32)
+        endif()
+        set_target_properties(party-lf-${t} PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+        add_dependencies(party-lf party-lf-${t})
+    endforeach()
+endif()
 # Party balance rules (shim/party/party_balance_rules.cpp; in bbgpu through SHIM_SOURCES): scaling
 # rows, rot, the "balance" event JSON. cmake --build out/gpu --target party-balance-test
 add_executable(party-balance-test EXCLUDE_FROM_ALL ../tests/test_party_balance.cpp shim/party/party_balance_rules.cpp

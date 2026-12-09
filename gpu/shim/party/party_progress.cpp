@@ -1941,15 +1941,15 @@ namespace {
 // eboot with capstone):
 constexpr u64 kEventFlagManSlot = 0x553b100;
 // SetEventFlag(man, id, on): mov r8d, edx; mov ecx, [rdi+0x1c]  (41 89 d0 / 8b 4f 1c)
-constexpr u64 kSetEventFlag = 0x13cfcc0;
+constexpr u64 kSetEventFlag = sites::kProgSetEventFlag.off;
 // SetEventFlagValue(man, first, bits, v): push rbp; push r15; push r14  (55 / 41 57 / 41 56)
-constexpr u64 kSetEventFlagValue = 0x13d0060;
+constexpr u64 kSetEventFlagValue = sites::kProgSetEventFlagValue.off;
 // Lua CompleteEvent = BroadcastSetFlag(L?, id): push rbp; mov rbp, rsp; push r15
-constexpr u64 kBroadcastSetFlag = 0x132aad0;
+constexpr u64 kBroadcastSetFlag = sites::kProgCompleteEvent.off;
 // SprjEmkEventIns::EndOrRestart(this, restart): push rbp; mov rbp, rsp; push r15. Sets flag
 // (event id u32 +0x28) + (slot s16 +0x2c) when the sum > 98, set-only, both paths. The design
 // doc's 0x16ed100 is not an instruction boundary; this is the function its decompile describes.
-constexpr u64 kEmkEndOrRestart = 0x12ed100;
+constexpr u64 kEmkEndOrRestart = sites::kProgEmkEndOrRestart.off;
 constexpr u64 kEmkEventId = 0x28, kEmkSlot = 0x2c;
 
 constexpr std::size_t kMaxHookIds = 1 << 16;
@@ -3032,15 +3032,11 @@ int InstallHooks() {
         return 0;
     }
     int n = 0;
-    g_set_flag_hooked = HookPrologue(kSetEventFlag, {0x41, 0x89, 0xd0, 0x8b, 0x4f, 0x1c}, &OnSetEventFlag,
-                                     "progress: SetEventFlag");
+    g_set_flag_hooked = HookPrologue(sites::kProgSetEventFlag, &OnSetEventFlag);
     n += g_set_flag_hooked ? 1 : 0;
-    n += HookPrologue(kSetEventFlagValue, {0x55, 0x41, 0x57, 0x41, 0x56}, &OnSetEventFlagValue,
-                      "progress: SetEventFlagValue") ? 1 : 0;
-    n += HookPrologue(kBroadcastSetFlag, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57}, &OnBroadcastSetFlag,
-                      "progress: CompleteEvent (BroadcastSetFlag)") ? 1 : 0;
-    n += HookPrologue(kEmkEndOrRestart, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57}, &OnEmkEndOrRestart,
-                      "progress: EMEVD EndOrRestart") ? 1 : 0;
+    n += HookPrologue(sites::kProgSetEventFlagValue, &OnSetEventFlagValue) ? 1 : 0;
+    n += HookPrologue(sites::kProgCompleteEvent, &OnBroadcastSetFlag) ? 1 : 0;
+    n += HookPrologue(sites::kProgEmkEndOrRestart, &OnEmkEndOrRestart) ? 1 : 0;
     Log("%d of 4 flag hooks installed%s", n, n < 4 ? " (the periodic scan still catches every change)" : "");
     return n;
 }

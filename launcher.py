@@ -208,7 +208,7 @@ PARTY_INI_SWITCHES = [
 # other game settings; written one key at a time): (key, the game's default).
 PARTY_INI_FLAGS = [
     ("party_hud", True), ("party_name_tags", True), ("party_glow_off", True), ("party_npc_talk", True),
-    ("party_pings", True), ("party_chat", False), ("party_chat_receive", True), ("party_name_colours", False), ("party_look_sync", False), ("party_parallel_follow", True), ("party_settled_drop", True), ("party_load_beside", True), ("party_quick_rejoin", True), ("party_nw_direct", False), ("party_map_marks", False), ("party_hud_ping", True), ("party_through_walls", False), ("party_stain_marker", False),
+    ("party_pings", True), ("party_chat", False), ("party_chat_receive", True), ("party_name_colours", False), ("party_look_sync", False), ("party_parallel_follow", True), ("party_settled_drop", True), ("party_load_beside", True), ("party_quick_rejoin", True), ("party_nw_direct", False), ("party_map_marks", False), ("party_cheat_watch", False), ("party_hud_ping", True), ("party_through_walls", False), ("party_stain_marker", False),
     ("party_friendly_fire", False), ("party_share_lamps", True), ("party_guests_bring_lamps", False),
     # 0.7.3 (launchtabs): rows the game's menus had and the launcher had not
     ("party_toasts", True), ("party_conn_warnings", True), ("party_guest_lamps", True),
@@ -530,6 +530,10 @@ MY_PARTY_TAB = [
          "A spot you mark on the in-game map (right click, R3 or P) shows on every companion's map, and theirs "
          "on yours. Needs the in-game map. Also in the game: System > Party Settings > My party: Chat & markers. Default: off "
          "(bbport.ini party_map_marks)."),
+        ("check", "party_cheat_watch", "Log suspicious party vitals (host)",
+         "When you host: your log names a member whose level, max HP or max stamina no unmodified game shows (the "
+         "player's name is in the line, and the logs you share). Report only: nobody is refused, kicked or banned. "
+         "Also in the game: System > Party Settings > My party: Chat & markers. Default: off (bbport.ini party_cheat_watch)."),
     ]),
     (0, 2, "Look & notices", [
         ("check", "party_glow_off", "Companions without glow",
@@ -3488,6 +3492,7 @@ class BloodborneLauncher(tk.Tk):
         self.log_fh = None
         self.hidden_count = 0
         self.log_queue = queue.Queue()
+        self.report_queue = queue.Queue()  # (bundle, url) from the bundle thread: the question is asked on the UI thread
         self.settings = self.load_settings()
         try:  # the game settings of an older launcher_settings.json move to bbport.ini once
             migrate_ini_rev(bbport_ini_path())  # bbport.ini's one-time changes (rot off, 0.7.2)
@@ -3820,6 +3825,7 @@ class BloodborneLauncher(tk.Tk):
         self.party_nw_direct = tk.BooleanVar(value=ini_flag(bbport_ini_path(), "party_nw_direct", False))
         self.party_quick_rejoin = tk.BooleanVar(value=ini_flag(bbport_ini_path(), "party_quick_rejoin", True))
         self.party_map_marks = tk.BooleanVar(value=ini_flag(bbport_ini_path(), "party_map_marks", False))
+        self.party_cheat_watch = tk.BooleanVar(value=ini_flag(bbport_ini_path(), "party_cheat_watch", False))
         # The marker on the own lost-echoes bloodstain (bbport.ini party_stain_marker, off by default).
         self.party_stain_marker = tk.BooleanVar(value=ini_flag(bbport_ini_path(), "party_stain_marker", False))
         # I1 friendly fire / PvP: a host rule (bbport.ini party_friendly_fire, off by default).
@@ -6963,6 +6969,7 @@ class BloodborneLauncher(tk.Tk):
             "party_log_level": dict(PARTY_LOG_LEVELS).get(self.party_log_level_var.get(), ""),
             "party_log_areas": [key for key, var in self.party_log_area_vars.items() if var.get()],
             "auto_support_bundle": self.auto_support_bundle.get(),
+            "report_upload_url": self.settings.get("report_upload_url", ""),
             "check_updates": self.check_updates.get(),
             **{key: self.party_switch_vars[key].get() for key, _, _ in PARTY_SWITCHES},
         }
@@ -7009,6 +7016,11 @@ class BloodborneLauncher(tk.Tk):
         self.insert_lines([message])
 
     def poll_queue(self):
+        try:
+            while True:
+                self.ask_report(*self.report_queue.get_nowait())
+        except queue.Empty:
+            pass
         lines, finished = [], None
         try:
             for _ in range(500):
@@ -7386,6 +7398,32 @@ class BloodborneLauncher(tk.Tk):
         self.log("[PRE-LAUNCH] Old bbport.exe terminated.")
         return False
 
+    def log_coop_check(self, game_dir: Path):
+        """Party on: scripts/coop_check.py's lines and fingerprint in the launcher log before the start. Log only: it
+        never stops a launch (verify_prelaunch already refuses a wrong game)."""
+        mode = self.party_mode()
+        if mode not in ("host", "join"):
+            return
+        port = party_port(self.party_port_var.get())  # tk variable: read here, on the UI thread
+
+        def work():
+            # The check hashes the whole eboot image, decodes the party saves and binds the party port: seconds of
+            # work that must not freeze the window when PLAY is pressed, so it runs here and reports through the log queue.
+            try:
+                scripts_dir = str(APP_DIR / "scripts")
+                if scripts_dir not in sys.path:
+                    sys.path.insert(0, scripts_dir)
+                import coop_check
+                result = coop_check.run(str(game_dir), str(APP_DIR / "user"), APP_DIR / "out", port, APP_DIR)
+                self.log_queue.put(f"[CO-OP CHECK] fingerprint: {coop_check.fingerprint_line(result['fingerprint'])}")
+                for check in result["checks"]:
+                    self.log_queue.put(f"[CO-OP CHECK] [{check['status'].upper()}] {check['id']}: {check['what']}")
+                    if check["fix"] and check["status"] in (coop_check.WARN, coop_check.FAIL):
+                        self.log_queue.put(f"[CO-OP CHECK]        fix: {check['fix']}")
+            except Exception as ex:  # a report only
+                self.log_queue.put(f"[CO-OP CHECK] skipped: {ex}")
+        threading.Thread(target=work, daemon=True, name="coop-check").start()
+
     def warn_patch_party_overlap(self):
         """Party on: log the enabled patches that write the same bytes as a "Party: " patch (e.g. a 60 FPS++ of another
         patch list vs "Party: Fast rejoin"). The party patches win at build time; the player should know."""
@@ -7469,6 +7507,8 @@ class BloodborneLauncher(tk.Tk):
             self.log(f"  {line}")
         self.warn_unclean_eboot(game_dir)
         self.warn_patch_party_overlap()
+        if not warper:
+            self.log_coop_check(game_dir)
         for name, stats in import_dropped_caches():
             if stats is None:
                 self.log(f"Shader cache {name} in {cache_import_dir()}: not a cache archive (renamed .bad)")
@@ -7751,9 +7791,41 @@ class BloodborneLauncher(tk.Tk):
                                                    version=PORT_VERSION)
                 self.log_queue.put(f"[SUPPORT] Support bundle saved: {target} ({len(names)} files). Send this "
                                    f"zip with your bug report; passwords, party codes and addresses are removed.")
+                self.report_queue.put((target, settings.get("report_upload_url", "")))  # asked on the UI thread
             except Exception as ex:
                 self.log_queue.put(f"[SUPPORT] Support bundle failed: {ex}")
         threading.Thread(target=run, daemon=True).start()
+
+    def ask_report(self, target, url):
+        """Opt-in upload (scripts/report_upload.py): only with an address in the settings, and only after a yes.
+        Runs on the UI thread (poll_queue)."""
+        url = (url or "").strip()
+        if not url:
+            return
+        try:
+            scripts_dir = str(APP_DIR / "scripts")
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            import report_upload
+            report_upload.check_url(url)
+        except (ImportError, ValueError) as ex:
+            self.log(f"[SUPPORT] Not sending the report: {ex}")
+            return
+        if not messagebox.askyesno("Send the report?",
+                                   f"Send this support bundle to\n{url}\n\n{target}\n\nIt holds your logs and "
+                                   "settings. Passwords, party codes, IP addresses and your Windows user name are removed, "
+                                   "but the logs still hold the names of the players in your parties and the character "
+                                   "names, and info.txt holds your hardware and Windows version (GPU, driver, memory). "
+                                   "Saves and game files are never in it. Only send it to someone you trust with that."):
+            return
+
+        def send():
+            try:
+                name = report_upload.upload(url, target)
+                self.log_queue.put(f"[SUPPORT] Report sent: {name}")
+            except (OSError, ValueError) as ex:
+                self.log_queue.put(f"[SUPPORT] Report not sent: {ex}")
+        threading.Thread(target=send, daemon=True).start()
 
     def close_log_file(self):
         if self.log_fh:

@@ -6,6 +6,7 @@
 // is System V: every call into it goes through a BB_COOP_SYSV pointer at Guest(off).
 #include "party_npchit_rules.h"
 #include "party_b2.h"
+#include "party_b2_ops.h"
 #include "party_display_name.h"
 #include "party_async_io.h"
 #include "party_balance.h"
@@ -110,7 +111,7 @@ constexpr u64 kSlotBullet = 0x553e8d0;       // SprjBulletManager
 constexpr u64 kSlotNetSyncArg = 0x553b148;   // *(+0x20) third argument of 0x18F0DB0 / 0x18F0E80
 
 // ---- Functions ----
-constexpr u64 kBeginLeave = 0x1ed07a0;   // bool (SprjSessionManager*)
+constexpr u64 kBeginLeave = coop::sites::kB2LeaveTrace.off;   // bool (SprjSessionManager*)
 constexpr u64 kMultiPlayReset = 0x1e54830; // void (CSMultiPlayMan*)
 constexpr u64 kDropPresentation = 0x15bed10; // void (slots*)
 constexpr u64 kJoinStartLua = 0x1317780; // void (SprjLuaEventMan*)
@@ -668,7 +669,7 @@ bool SendHomeVeto(u64 site) {
 // BB_PARTY_HOSTDEAD_SKIP (test fixture): 0 = the game's HostDead on a guest too (K9 then drops
 // only the send-home, as before); N >= 2 = the game's for the first N - 1 host deaths of this run,
 // skipped from the Nth (a before / after in one session). Default 1: always skipped.
-constexpr u64 kHostDeadState = 0x1381870;
+constexpr u64 kHostDeadState = coop::sites::kB2K12GuestHostDeadState.off;
 void* g_hostdead_orig = nullptr;
 std::atomic<int> g_hostdead_runs{0};      // HostDead entries on a party guest (this process)
 std::atomic<double> g_hostdead_at{0};     // the last one (BB_HOSTDEAD_LOG)
@@ -8684,7 +8685,7 @@ void HostRestLoadTick(const GameSnapshot& s, double now) {
 // after a wipe load the host saw "The bell's resonance has beckoned Hunter1" (102001) again, and a
 // guest whose death B2 holds saw "You died. Returning to your world." (103100..103500) while it
 // stays. deathrules::HidePartyBanner decides; BB_PARTY_BANNERS=0: every banner as the game shows it.
-constexpr u64 kShowSummonMessage = 0x1bffe80;
+constexpr u64 kShowSummonMessage = coop::sites::kPartyBannerFilter.off;
 void InstallCall(u64 off, u64 target, const void* handler, const char* name);
 using ShowMsgFn = void(BB_COOP_SYSV*)(u32, u32);
 void* g_show_msg_orig = nullptr;
@@ -8741,9 +8742,7 @@ void InstallBannerFilter() {
         return;
     }
     InstallCall(kJoinBannerTail, 0x196f360, reinterpret_cast<const void*>(&JoinBannerTail), "party join banner filter");
-    if (ReplacePrologue(kShowSummonMessage, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57},
-                        reinterpret_cast<const void*>(&ShowMsgEntry), &g_show_msg_orig,
-                        "party banner filter (0x1BFFE80)")) {
+    if (ReplacePrologue(coop::sites::kPartyBannerFilter, reinterpret_cast<const void*>(&ShowMsgEntry), &g_show_msg_orig)) {
         return;
     }
     g_show_msg_orig = nullptr;
@@ -12970,9 +12969,7 @@ void InstallOwnWorldTypeGuard() {
         return;
     }
     done = true;
-    if (!HookPrologue(0x1939470, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83,
-                                  0xec, 0x18, 0x49, 0x89, 0xfe},
-                      &OwnWorldTypeHook, "own-world chr type (MoveMapStep step 0x1939470)")) {
+    if (!HookPrologue(coop::sites::kOwnWorldChrTypeMoveMapStepStep0x1939470, &OwnWorldTypeHook)) {
         Log("own-world chr type guard: NOT installed (bytes differ)");
     }
 }
@@ -13013,30 +13010,24 @@ void Init() {
     InstallCall(kFarewellCall, kLuaEventSchedule, reinterpret_cast<const void*>(&BossFarewellHook),
                 "B2 K10c boss-clear farewell message (guest)");
     // Not B2-specific (B1 bell joins stream too): installed whenever B2 is.
-    if (!HookPrologue(0x18cb0e0, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81,
-                                  0xec, 0xf8, 0x07, 0x00, 0x00},
-                      &ChrPreStepHook, "remote chr stale map hit guard (0x18CB0E0)")) {
+    if (!HookPrologue(coop::sites::kRemoteChrStaleMapHitGuard, &ChrPreStepHook)) {
         Log("remote chr stale map hit guard: NOT installed (bytes differ)");
     }
     {
         const char* off = std::getenv("BB_PARTY_NPC_HOSTILE");
         if (!(off && off[0] == '0') &&
-            !ReplacePrologue(0x13d5190, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56},
-                             reinterpret_cast<const void*>(&DamageRecordHook), &g_dmgrec_orig,
-                             "guest blows in the host's damage records (0x13D5190)")) {
+            !ReplacePrologue(coop::sites::kGuestBlowsInTheHostSDamageRecords, reinterpret_cast<const void*>(&DamageRecordHook), &g_dmgrec_orig)) {
             g_dmgrec_orig = nullptr;
             Log("guest blows in the host's damage records: NOT installed (bytes differ)");
         }
     }
     // The stale boss clear on a summoned guest (BlockClear2's entry: push rbp; mov rbp, rsp; push r15).
-    if (!ReplacePrologue(0x13849a0, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57}, reinterpret_cast<const void*>(&BlockClear2Hook),
-                         &g_block_clear_orig, "B2 stale boss clear (BlockClear2 0x13849A0)")) {
+    if (!ReplacePrologue(coop::sites::kB2StaleBossClearBlockClear20x13849A0, reinterpret_cast<const void*>(&BlockClear2Hook), &g_block_clear_orig)) {
         g_block_clear_orig = nullptr;
         Log("stale boss clear guard: NOT installed (bytes differ)");
     }
     // K12: the guest's HostDead state (push rbp; mov rbp, rsp; push r15: 6 bytes, position-independent).
-    if (!ReplacePrologue(kHostDeadState, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57}, reinterpret_cast<const void*>(&HostDeadHook),
-                         &g_hostdead_orig, "B2 K12 guest HostDead state (0x1381870)")) {
+    if (!ReplacePrologue(coop::sites::kB2K12GuestHostDeadState, reinterpret_cast<const void*>(&HostDeadHook), &g_hostdead_orig)) {
         g_hostdead_orig = nullptr;
         Log("K12: guest HostDead state hook NOT installed (bytes differ)");
     }
@@ -13045,8 +13036,7 @@ void Init() {
     SetHostDeathIntercept(&HostDeathIntercept);
     // Every BeginLeaveSession with a session logs its caller (which game path ends a party).
     // push rbp; mov rbp, rsp; push r15 (6 bytes, position-independent).
-    if (!ReplacePrologue(kBeginLeave, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57},
-                         reinterpret_cast<const void*>(&LeaveEntryHook), &g_leave_orig, "B2 leave trace (0x1ED07A0)")) {
+    if (!ReplacePrologue(coop::sites::kB2LeaveTrace, reinterpret_cast<const void*>(&LeaveEntryHook), &g_leave_orig)) {
         g_leave_orig = nullptr;
     }
     InstallCall(0x17851ce, 0x13beca0, reinterpret_cast<const void*>(&FlagApplyHook), "B2 K11 flag snapshot apply");
@@ -13057,15 +13047,13 @@ void Init() {
     // the session). Idea from deadinside's BBSC notes (docs/upstream/deadinside_0.6-pre1.md).
     // BB_PARTY_SEND_QUEUE_LIMIT=0: the game's 1001.
     if (!(std::getenv("BB_PARTY_SEND_QUEUE_LIMIT") && std::getenv("BB_PARTY_SEND_QUEUE_LIMIT")[0] == '0')) {
-        PatchBytes(0x17897ae, {0xe9, 0x03, 0x00, 0x00}, {0x30, 0x75, 0x00, 0x00},
-                   "F5 send queue limit 1001 -> 30000 (irregular leave)");
+        PatchBytes(coop::sites::kF5SendQueueLimit100130000IrregularLeave);
     }
     InstallSummonPickupRegion();
     InstallEmptyStainSkip();
     SetEmevdSkipPredicate(&ClientIntroSkip);
     if (std::getenv("BB_PARTY_TEST_FORCE_WAIT") &&
-        !HookPrologue(0x12ecdc0, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53}, &EventStepPre,
-                      "EMEVD event step (test aid BB_PARTY_TEST_FORCE_WAIT)")) {
+        !HookPrologue(coop::sites::kEMEVDEventStepTestAidBBPARTYTESTFORCEWAIT, &EventStepPre)) {
         Log("EMEVD event step hook: NOT installed (bytes differ)");
     }
     SetSameMapWarp(&SameMapLampWarp);
@@ -13849,11 +13837,33 @@ bool OnHostTravel(const TravelIntent& t) {
     return BeginRejoin(t, false, false, par_on && !refusal);
 }
 
+// BB_PARTY_B2_ROLES=0 turns the sender-direction check of B2 events off (on by default; for ruling it out only).
+static bool b2_roles_on() {
+    static const bool on = [] {
+        const char* v = std::getenv("BB_PARTY_B2_ROLES");
+        return !(v && v[0] == '0');
+    }();
+    return on;
+}
+
 void OnLinkEvent(int from_slot, const std::string& body) {
     if (!g_on.load()) {
         return;
     }
-    if (body.find("\"op\":\"kidnap\"") != std::string::npos) {
+    // Which op the body is, and which slot may send it (party_b2_ops.h): the link's from_slot is 0 for the host and
+    // 1.. for a guest. An op only a guest sends does not come from the host, and one only the host sends does not come
+    // from a guest.
+    const b2ops::Op op = b2ops::ClassifyOp(body, dsummon::KindOf(body) != dsummon::Kind::None);
+    if (b2_roles_on() && !b2ops::MayCome(op, from_slot)) {
+        static std::atomic<int> refused{0};
+        if (refused.fetch_add(1) < 20) {
+            Log("B2 event refused: %s cannot come from slot %d (%s)", b2ops::OpName(op), from_slot,
+                from_slot == b2ops::kHostSlot ? "the host" : "a guest");
+        }
+        return;
+    }
+    switch (op) {
+    case b2ops::Op::Kidnap: {
         // 0.7.3: a guest's Snatcher grab (KidnapInstr); the host's tick decides (KidnapHostTick).
         if (Role() != RoleHost) {
             return;
@@ -13874,7 +13884,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         g_kidnap_req.at = Now();
         return;
     }
-    if (body.find("\"hostng\"") != std::string::npos) {
+    case b2ops::Op::HostNg: {
         int ng = -1;
         const char* p = std::strstr(body.c_str(), "\"ng\":");
         if (Role() != RoleHost && p && std::sscanf(p, "\"ng\":%d", &ng) == 1 && ng >= 0 && ng <= 7) {
@@ -13884,11 +13894,11 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         }
         return;
     }
-    if (dsummon::KindOf(body) != dsummon::Kind::None) {
+    case b2ops::Op::DirectSummon: {
         DirectSummonEvent(from_slot, body);
         return;
     }
-    if (body.find("\"title_req\"") != std::string::npos) {
+    case b2ops::Op::TitleReq: {
         if (!TitleJoinOn()) {
             return;  // the guest's ack timeout sends it the usual way
         }
@@ -13900,24 +13910,24 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         TJ().requests.push_back(from_slot);
         return;
     }
-    if (body.find("\"title_cancel\"") != std::string::npos) {
+    case b2ops::Op::TitleCancel: {
         std::lock_guard<std::mutex> lk(TJ().mu);
         auto& r = TJ().requests;
         r.erase(std::remove(r.begin(), r.end(), from_slot), r.end());
         Log("title join: slot %d stopped waiting (Continue the usual way)", from_slot);
         return;
     }
-    if (body.find("\"title_wait\"") != std::string::npos) {
+    case b2ops::Op::TitleWait: {
         std::lock_guard<std::mutex> lk(TJ().mu);
         TJ().host_state = body.find("\"host\":0") != std::string::npos ? 0 : 1;
         return;
     }
-    if (body.find("\"title_ack\"") != std::string::npos) {
+    case b2ops::Op::TitleAck: {
         std::lock_guard<std::mutex> lk(TJ().mu);
         TJ().acked = true;
         return;
     }
-    if (body.find("\"title_room\"") != std::string::npos) {
+    case b2ops::Op::TitleRoom: {
         const char* b = body.c_str();
         const char* pr = std::strstr(b, "\"room\":\"");
         std::vector<u8> room;
@@ -13944,7 +13954,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
             ok && where ? "" : " (refused)", busy != dsummon::Busy::None ? (" - " + dsummon::BusyText(busy, false)).c_str() : "");
         return;
     }
-    if (body.find("\"dest\"") != std::string::npos) {
+    case b2ops::Op::Dest: {
         u32 stage = 0;
         float p[4] = {}, r[4] = {};
         const char* b = body.c_str();
@@ -13967,11 +13977,11 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         }
         return;
     }
-    if (body.find("\"record\"") != std::string::npos) {
+    case b2ops::Op::Record: {
         g_record_request = true;  // main thread: RebroadcastOwnRecord
         return;
     }
-    if (body.find("\"dead\"") != std::string::npos) {
+    case b2ops::Op::Dead: {
         unsigned map = 0;
         const char* pm = std::strstr(body.c_str(), "\"map\":");
         const char* pi = std::strstr(body.c_str(), "\"ids\":[");
@@ -13998,7 +14008,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         }
         return;
     }
-    if (body.find("\"warp\"") != std::string::npos) {
+    case b2ops::Op::Warp: {
         // The host's in-world party move (HostPartyWarpNoLoad): run on the main thread.
         unsigned id = 0;
         const char* pl = std::strstr(body.c_str(), "\"lamp\":");
@@ -14009,7 +14019,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         }
         return;
     }
-    if (body.find("\"away\"") != std::string::npos) {
+    case b2ops::Op::Away: {
         float p[3] = {0, 0, 0};
         const char* pp = std::strstr(body.c_str(), "\"pos\":[");
         const bool have = pp && std::sscanf(pp, "\"pos\":[%f,%f,%f]", &p[0], &p[1], &p[2]) == 3 &&
@@ -14023,7 +14033,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         LimboFighterLeft(from_slot, false, "travels alone into another area");
         return;
     }
-    if (body.find("\"rejoin\"") != std::string::npos || body.find("\"respawn\"") != std::string::npos) {
+    case b2ops::Op::RejoinOrRespawn: {
         const bool live = body.find("\"rejoin\"") != std::string::npos;
         float p[3] = {0, 0, 0};
         const char* pp = std::strstr(body.c_str(), "\"pos\":[");
@@ -14050,7 +14060,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         LimboFighterLeft(from_slot, true, live ? "a load into this world (Hunter's Mark / lamp)" : "a lone respawn");
         return;
     }
-    if (body.find("\"spectating\"") != std::string::npos) {
+    case b2ops::Op::Spectating: {
         // A dead member in a boss-fight limbo follows a living one with its (dissolved) chr: its
         // copy here is removed meanwhile (no plate drifting along); its revive builds it again.
         float p[3] = {0, 0, 0};
@@ -14065,7 +14075,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         Log("slot %d spectates (boss-fight limbo); its dead copy here is hidden until it respawns", from_slot);
         return;
     }
-    if (body.find("\"op\":\"appearance\"") != std::string::npos) {
+    case b2ops::Op::Appearance: {
         float p[3] = {0, 0, 0};
         const char* pp = std::strstr(body.c_str(), "\"pos\":[");
         if (pp && std::sscanf(pp, "\"pos\":[%f,%f,%f]", &p[0], &p[1], &p[2]) == 3 && std::isfinite(p[0]) &&
@@ -14088,7 +14098,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         Log("slot %d changed its appearance: its chr here is rebuilt from its new record in 1.5 s", origin);
         return;
     }
-    if (body.find("\"member_revived\"") != std::string::npos) {
+    case b2ops::Op::MemberRevived: {
         float p[3] = {0, 0, 0};
         const char* pp = std::strstr(body.c_str(), "\"pos\":[");
         if (pp && std::sscanf(pp, "\"pos\":[%f,%f,%f]", &p[0], &p[1], &p[2]) == 3 && std::isfinite(p[0]) &&
@@ -14116,7 +14126,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         Log("slot %d was revived in place (no load)", origin);
         return;
     }
-    if (body.find("\"host_revived\"") != std::string::npos) {
+    case b2ops::Op::HostRevived: {
         g_host_revived_note = true;
         // Its limbo is over (the arena revive): its new copy here is not disabled as a spectator's
         // (live: the re-created chr read HP 0 for a frame and was disabled again).
@@ -14125,14 +14135,14 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         coop::progress::CensusLogNext("the host's revive in place");
         return;
     }
-    if (body.find("\"member_down\"") != std::string::npos) {
+    case b2ops::Op::MemberDown: {
         std::lock_guard<std::mutex> lk(g_dead_mu);
         g_dead_members.Down(from_slot, Now());
         g_last_down_at = Now();
         Log("host: slot %d is down (%d member(s) down)", from_slot, g_dead_members.Count());
         return;
     }
-    if (body.find("\"arrived\"") != std::string::npos) {
+    case b2ops::Op::Arrived: {
         {
             std::lock_guard<std::mutex> lk(g_dead_mu);
             g_dead_members.Clear(from_slot);
@@ -14141,6 +14151,10 @@ void OnLinkEvent(int from_slot, const std::string& body) {
         std::lock_guard<std::mutex> lk(S().mu);
         S().arrived = true;
         Log("host: slot %d arrived", from_slot);
+        return;
+    }
+    case b2ops::Op::Unknown:
+        break;  // fits no op: nothing to do
     }
 }
 

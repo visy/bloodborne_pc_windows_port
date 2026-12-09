@@ -119,8 +119,8 @@ constexpr const char* kGuestBell = "OnEvent_SendSoulSign_NormalCoop";
 // SprjFlipper::Update (bbhost 0x2434770): push rbp; mov rbp, rsp; push r15, r14, r13, r12, rbx;
 // sub rsp, 0x38 - 17 bytes, no relative operands. Its one caller is the frame function 0x2018d20
 // (SprjWindow update, this, then the SprjTask step 0x20512a0).
-constexpr std::uint64_t kFlipperUpdate = 0x2034770;
-constexpr std::uint64_t kDispatchByName = 0x1339870;
+constexpr std::uint64_t kFlipperUpdate = coop::sites::kMainThreadTickSprjFlipperUpdate.off;
+constexpr std::uint64_t kDispatchByName = coop::sites::kLuaEventLogLuaEventDispatchByName.off;
 
 std::uint64_t ThreadId() {
 #ifdef _WIN32
@@ -639,7 +639,7 @@ BB_COOP_SYSV void FlipperEntry(std::uint64_t, std::uint64_t, std::uint64_t, std:
 // BB_PARTY_TRACE_SSINFO=1).
 using SsParseFn = std::uint64_t(BB_COOP_SYSV*)(std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t,
                                                std::uint64_t);
-constexpr std::uint64_t kSsParse = 0x1eb65e0, kSsParseCall = 0x1e89a21;
+constexpr std::uint64_t kSsParse = 0x1eb65e0, kSsParseCall = coop::sites::kSsInfoParseLog.off;
 __attribute__((noinline)) BB_COOP_SYSV std::uint64_t SsParseHook(std::uint64_t a0, std::uint64_t text,
                                                                  std::uint64_t n, std::uint64_t l, std::uint64_t out) {
     std::uint32_t nv = 0, lv = 0;
@@ -6523,7 +6523,7 @@ void PartyInit(unsigned char* image, std::uint64_t size) {
         InstallBellTrace(std::make_integer_sequence<int, sizeof(g_trace_points) / sizeof(g_trace_points[0])>{});
     }
     if (const char* t = std::getenv("BB_PARTY_TRACE_SSINFO"); t && t[0] == '1') {
-        HookCallSite(kSsParseCall, kSsParse, reinterpret_cast<const void*>(&SsParseHook), "ss.info parse log");
+        HookCallSite(coop::sites::kSsInfoParseLog, reinterpret_cast<const void*>(&SsParseHook));
     }
     InstallTravelPatches(); // B1: Dream gate + travel hooks (byte-verified)
     b2::Init();             // B2 seamless prototype (BB_PARTY_B2=1; byte-verified)
@@ -6537,18 +6537,14 @@ void PartyInit(unsigned char* image, std::uint64_t size) {
     balance::Init();        // C4 rot hook, D7 scaling (party_balance.h)
     enemyai::Init();        // C2 / split travel: a lone guest's enemies run on its own AI (party_enemyai.h)
     npcfight::Init();       // D11: NPC hunter fights with the whole party (party_npcfight.h)
-    g_tick_installed = HookPrologue(kFlipperUpdate,
-                                    {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48,
-                                     0x83, 0xec, 0x38},
-                                    &FlipperEntry, "main-thread tick (SprjFlipper::Update)");
+    g_tick_installed = HookPrologue(coop::sites::kMainThreadTickSprjFlipperUpdate, &FlipperEntry);
     if (!g_tick_installed) {
         Log("no main-thread tick: the director and Lua events are off");
         return;
     }
     if (S().test.on && S().test.log_state) {
         // The game's own Lua events: their thread (the tick's?) and what follows a bell.
-        HookPrologue(kDispatchByName, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53},
-                     &DispatchEntry, "Lua event log (LuaEvent_DispatchByName)");
+        HookPrologue(coop::sites::kLuaEventLogLuaEventDispatchByName, &DispatchEntry);
     }
 }
 

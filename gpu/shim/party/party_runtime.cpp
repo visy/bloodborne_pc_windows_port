@@ -1977,6 +1977,7 @@ void start_host(LinkConfig cfg) {
     // F2 (0.7.1): wrong passwords from IPv6 peers count per /64 (the route table's throttle key).
     cfg.throttle_key = [](std::uint32_t ip, std::uint16_t port) { return bbnet::p2p_router().throttle_key(ip, port); };
     if (cfg.password.empty()) cfg.open_peer_allowed = open_peer_allowed;
+    cfg.cheat_watch = BbSettings::Get().party_cheat_watch.load();  // report only, off by default
     auto* link = new PartyLink(cfg, make_callbacks(true));
     attach_udp_path(link);
     if (const char* gc = env("BB_PARTY_GUEST_CODES")) add_guest_code_text(gc);
@@ -2102,6 +2103,18 @@ void start_host(LinkConfig cfg) {
     if (!env_on("BB_PARTY_RELAY_OPEN")) {
         bbnet::p2p_set_relay_admit([](std::uint32_t addr) {
             if ((addr & 0xff) == 127) return true;
+            PartyLink* l = runtime_link();
+            if (!l) return false;
+            for (const RosterEntry& e : l->roster())
+                if (e.slot != kHostSlot && l->member_game_ip(e.slot) == addr) return true;  // a kept (lost) member too
+            return false;
+        });
+    }
+    // The game's sockets take datagrams only from the party (net/party_game_admit.h): loopback and every roster
+    // member's address (invader slots too: they are members while their link is up). By IP, not port (NAT).
+    // Not under BB_PARTY_RELAY_OPEN=1 (a guest whose UDP leaves from another address than its link).
+    if (!env_on("BB_PARTY_RELAY_OPEN")) {
+        bbnet::p2p_set_game_admit([](std::uint32_t addr) {
             PartyLink* l = runtime_link();
             if (!l) return false;
             for (const RosterEntry& e : l->roster())
@@ -3054,6 +3067,10 @@ void start_guest(LinkConfig cfg) {
          (code.flags & kCodeFlagLan) ? " (LAN code)" : "");
     bbnet::party::remote_guest();  // the RemoteGuest transport exists before the game asks
     netroute::GuestStart(link, cfg, code, nbo, port, loopback_mode());  // F2 (0.7.1): IPv6, member relays
+    // The game's sockets take datagrams only from the host and from the peers the game registers
+    // (p2p_add_peer: the other members; net/party_game_admit.h).
+    if (!env_on("BB_PARTY_RELAY_OPEN"))
+        bbnet::p2p_set_game_admit([nbo](std::uint32_t addr) { return addr == nbo && runtime_link() != nullptr; });
     if (!link->start_guest(format_ipv4(ip), port, &err)) {
         set_error("cannot join: " + err);
         plog("cannot join: %s", err.c_str());
