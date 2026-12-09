@@ -684,6 +684,7 @@ NK_UNTIL = S3_UNTIL
 def phase_nk(only):
     host = ",".join(["god", "host_warp=2302950@8^2", "host_press=0@70%m23_00!"])
     g1 = ",".join(["god", "guest_kill=2300400:npc@12%m23_00", "guest_press=0@4%m23_00!", "guest_kill=2300200@2%m23_00",
+                   "guest_kill=0:unk@3%m23_00",  # killrec083: HP 0 with no player's hit logged (a fall / script): not spread either
                    "guest_press=0@20%m23_00!"])
     return dict(
         name="nk", seconds=420,
@@ -701,9 +702,14 @@ def check_nk(v, L):
         check_common(v, L, "nk")
         return
     ids = [re.search(r"entity (\d+)", h[1]).group(1) for h in L.all(1, r"test: guest_kill: entity \d+ \(census key")]
-    v.step("nk guest 1: two kills picked", len(ids) >= 2, "%s" % ids)
-    if len(ids) >= 2:
-        ea, eb = ids[0], ids[1]
+    v.step("nk guest 1: three kills picked", len(ids) >= 3, "%s" % ids)
+    if len(ids) >= 3:
+        ea, eb, ec = ids[0], ids[1], ids[2]
+        need(v, L, "nk guest 1: C (%s), no player's hit logged, not spread" % ec, 1,
+             r"kill record: \d+ death\(s\) here with no player's hit logged not spread \(.*\b%s\b" % ec, ka)
+        none_of(v, L, "nk host and guest 2: C (%s) never a party kill" % ec,
+                r"kill record: \d+ kill\(s\) seen on slot \d+'s game \(.*\b%s\b|entity %s alive here, killed by the party" % (ec, ec),
+                ka, 1e9, insts=(0, 2))
         need(v, L, "nk guest 1: A (%s) not spread (non-player's hit)" % ea, 1,
              r"kill record: \d+ death\(s\) here by a non-player's hit not spread \(.*\b%s\b" % ea, ka)
         need(v, L, "nk guest 1: B (%s) by a player's hit is sent to the host" % eb, 1,
