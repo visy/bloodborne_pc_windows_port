@@ -38,6 +38,13 @@ closed or the slot throttled as the last column says. The host meters each membe
 Game datagrams and the relay have their own caps in `net_socket.cpp` (`kMaxInbox` 1024 datagrams per game socket,
 `kMaxHeard` 4096 sources).
 
+Game datagrams (next release): once the party runtime is up, the party port queues a game datagram for the game's sockets
+only when its source (after the relay unwrap and the alias, so by the peer it belongs to) is loopback, a roster member
+(host), the host or a peer the game registered (guest). Anything else is dropped, counted (`refused`) and named once a
+minute in the port's log. By IP, not port. Link, LAN discovery, STUN, probes and relay frames are demuxed before the gate.
+`BB_PARTY_GAME_ADMIT=0` turns it off. A member that shows up in the refused line means a path the gate does not know
+(a second address, a changed public address): the line names the source so the log proves it.
+
 ## 2. Simulator (`BB_NET_SIM`, `gpu/shim/net/netsim.h`)
 
 `BB_NET_SIM="lat=80,jit=20,loss=2,dup=0.5,reorder=1,seed=7"` (or a preset `lan`, `wifi`, `dsl`,

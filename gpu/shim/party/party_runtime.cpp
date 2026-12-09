@@ -2110,6 +2110,18 @@ void start_host(LinkConfig cfg) {
             return false;
         });
     }
+    // The game's sockets take datagrams only from the party (net/party_game_admit.h): loopback and every roster
+    // member's address (invader slots too: they are members while their link is up). By IP, not port (NAT).
+    // Not under BB_PARTY_RELAY_OPEN=1 (a guest whose UDP leaves from another address than its link).
+    if (!env_on("BB_PARTY_RELAY_OPEN")) {
+        bbnet::p2p_set_game_admit([](std::uint32_t addr) {
+            PartyLink* l = runtime_link();
+            if (!l) return false;
+            for (const RosterEntry& e : l->roster())
+                if (e.slot != kHostSlot && l->member_ip(e.slot) == addr) return true;
+            return false;
+        });
+    }
     std::string err;
     // A restarted host's port can be held a little longer by the dead process's connections:
     // retry for up to 60 s (the guests keep reconnecting meanwhile).
@@ -3055,6 +3067,10 @@ void start_guest(LinkConfig cfg) {
          (code.flags & kCodeFlagLan) ? " (LAN code)" : "");
     bbnet::party::remote_guest();  // the RemoteGuest transport exists before the game asks
     netroute::GuestStart(link, cfg, code, nbo, port, loopback_mode());  // F2 (0.7.1): IPv6, member relays
+    // The game's sockets take datagrams only from the host and from the peers the game registers
+    // (p2p_add_peer: the other members; net/party_game_admit.h).
+    if (!env_on("BB_PARTY_RELAY_OPEN"))
+        bbnet::p2p_set_game_admit([nbo](std::uint32_t addr) { return addr == nbo && runtime_link() != nullptr; });
     if (!link->start_guest(format_ipv4(ip), port, &err)) {
         set_error("cannot join: " + err);
         plog("cannot join: %s", err.c_str());

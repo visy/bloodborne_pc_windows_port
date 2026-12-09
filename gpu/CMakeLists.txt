@@ -697,6 +697,11 @@ target_include_directories(coop-sites-test PRIVATE shim)
 target_compile_definitions(coop-sites-test PRIVATE COOP_SITES_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../patches/coop-sites.json")
 target_compile_options(coop-sites-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 set_target_properties(coop-sites-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+# The party port's game-datagram gate (shim/net/party_game_admit.h). ninja -C out/gpu game-admit-test
+add_executable(game-admit-test EXCLUDE_FROM_ALL ../tests/test_game_admit.cpp)
+target_include_directories(game-admit-test PRIVATE shim)
+target_compile_options(game-admit-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+set_target_properties(game-admit-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
 # Stale collision records on remote players (ChrPreStepHook): NPCs and the local player untouched.
 # ninja -C out/gpu party-collision-test
 add_executable(party-collision-test EXCLUDE_FROM_ALL ../tests/test_party_collision.cpp)
