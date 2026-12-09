@@ -50,6 +50,7 @@
 #include "party_udp.h"
 #include "party_util.h"
 #include "party_sign_blob.h"
+#include "party/party_b2_ops.h"
 #include "party/party_balance_rules.h"
 #include "party/party_chalice.h"
 #include "party/party_gestures.h"
@@ -2527,6 +2528,21 @@ Corpus binary_corpus(const Corpus& jc) {
     return bin;
 }
 
+// B2 peer events: any body is classified, and a body that may come from a guest is never a host-only op.
+void run_b2ops(Rng& r, const Corpus& c) {
+    namespace b2 = coop::b2ops;
+    const Bytes in = next_input(r, c, true);
+    const std::string s = text_of(in);
+    set_input("b2ops", s);
+    for (const bool direct : {false, true}) {
+        const b2::Op op = b2::ClassifyOp(s, direct);
+        INVARIANT(b2::OpName(op) != nullptr);
+        const bool from_host = b2::MayCome(op, b2::kHostSlot), from_guest = b2::MayCome(op, 1);
+        INVARIANT(from_host || from_guest);  // every op has a side that may send it
+        for (int slot = 2; slot < 8; ++slot) INVARIANT(b2::MayCome(op, slot) == from_guest);  // every guest alike
+    }
+}
+
 struct Named {
     const char* name;
     Target fn;
@@ -2536,7 +2552,7 @@ struct Named {
 
 std::vector<Named> target_table(const Corpus& jc, const Corpus& bin) {
     return {
-        {"json", run_json, &jc, 1},       {"code", run_code, &bin, 0.5}, {"lan", run_lan, &bin, 0.5}, {"addr", run_addr, &bin, 0.5}, {"rules", run_rules, &bin, 0.5}, {"rdv", run_rdv, &bin, 0.5},     {"stun", run_stun, &bin, 0.5},
+        {"json", run_json, &jc, 1}, {"b2ops", run_b2ops, &jc, 0.3},       {"code", run_code, &bin, 0.5}, {"lan", run_lan, &bin, 0.5}, {"addr", run_addr, &bin, 0.5}, {"rules", run_rules, &bin, 0.5}, {"rdv", run_rdv, &bin, 0.5},     {"stun", run_stun, &bin, 0.5},
         {"udp", run_udp, &bin, 0.7},      {"travel", run_travel, &jc, 1},    {"story", run_story, &jc, 1},
         {"items", run_items, &jc, 1},     {"phantom", run_phantom, &jc, 0.5}, {"lamp", run_lamp, &jc, 0.3}, {"peerev", run_peerev, &jc, 0.5}, {"balance", run_balance, &jc, 0.2}, {"progress", run_progress, &jc, 1},
         {"hostsvc", run_hostsvc, &jc, 1.5}, {"linkhost", run_linkhost, &jc, 2}, {"linkguest", run_linkguest, &jc, 2},

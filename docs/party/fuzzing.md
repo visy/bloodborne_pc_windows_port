@@ -21,7 +21,7 @@ On Windows use an MSYS2 CLANG64 shell. clang refuses `-fsanitize=fuzzer` for win
 build asks for the coverage instrumentation itself and links the shipped libFuzzer library.
 
 Targets: json code lan addr rules rdv stun udp travel story items phantom lamp peerev balance
-progress hostsvc. `linkhost` and `linkguest` drive real sockets and threads and run only in
+progress hostsvc b2ops. `linkhost` and `linkguest` drive real sockets and threads and run only in
 `party-fuzz`. `udp`, `travel`, `story` and `hostsvc` keep state between inputs (as in
 `party-fuzz`), so a crash there may need more than its last input to reproduce.
 

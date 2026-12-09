@@ -1084,7 +1084,7 @@ if (BB_PARTY_LIBFUZZER)
     set_target_properties(party-lf-core PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
     add_custom_target(party-lf)
     # linkhost and linkguest (real sockets and threads) stay in party-fuzz.
-    foreach(t json code lan addr rules rdv stun udp travel story items phantom lamp peerev balance progress hostsvc)
+    foreach(t json code lan addr rules rdv stun udp travel story items phantom lamp peerev balance progress hostsvc b2ops)
         file(CONFIGURE OUTPUT party-lf/${t}.cpp CONTENT "extern \"C\" const char* const party_lf_target = \"${t}\";\n")
         add_executable(party-lf-${t} EXCLUDE_FROM_ALL ${CMAKE_CURRENT_BINARY_DIR}/party-lf/${t}.cpp
             $<TARGET_OBJECTS:party-lf-core>)
