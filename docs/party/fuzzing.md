@@ -29,12 +29,11 @@ All targets in one go (a nightly or pre-release run):
 
     python scripts/fuzz_party.py --build out/gpu --seconds 300
 
-## Unit tests and CI
+## Unit tests
 
     python scripts/run_party_tests.py --build out/gpu
 
-`.github/workflows/party-tests.yml` runs the unit tests (UCRT64 GCC) and every fuzz target for a minute (CLANG64) on pull
-requests.
+There is no CI workflow in this repository: run both scripts by hand before a release.
 
 ## A crash
 
