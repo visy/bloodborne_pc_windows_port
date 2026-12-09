@@ -1194,10 +1194,82 @@ void GuestApplier::Trim() {
     }
 }
 
+bool GuestApplier::OwnProtects(u32 id, bool value, SyncMode m) const {
+    if (own_.size() != std::size_t(kPoolBlocks) * kBlockBytes || m != SyncMode::Follow) {
+        return false;
+    }
+    const int key = PoolKeyOfId(id);
+    if (key < 0) {
+        return false;
+    }
+    const u8* grp = own_.data() + std::size_t(key) * kBlockBytes;
+    const int g = NpcStateGroup(id);
+    if (g < 0) {
+        return !value && GetBit(grp, id % kBitsPerBlock);  // a per-map NPC bit the own save has: never cleared
+    }
+    for (u32 b = 0; b < 20; ++b) {  // the NPC's state machine: any own bit makes it the guest's own
+        if (GetBit(grp, u32(g) * 20 + b)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<std::pair<u32, bool>> GuestApplier::OwnRestores(const u8* cur, const Policy& policy) const {
+    std::vector<std::pair<u32, bool>> out;
+    if (own_.size() != std::size_t(kPoolBlocks) * kBlockBytes || !cur) {
+        return out;
+    }
+    for (int key = 0; key < int(kPoolBlocks); ++key) {
+        const u32 block = BlockOfPoolKey(key);
+        const auto* mask = block == 0xffffffffu ? nullptr : CandidateMask(block);
+        if (!mask) {
+            continue;
+        }
+        const u8* b = own_.data() + std::size_t(key) * kBlockBytes;
+        const u8* c = cur + std::size_t(key) * kBlockBytes;
+        for (u32 i = 0; i < kBlockBytes; ++i) {
+            const u8 d = u8((b[i] ^ c[i]) & (*mask)[i]);
+            for (u32 bit = 0; d && bit < 8; ++bit) {
+                if (!(d & (0x80u >> bit))) {
+                    continue;
+                }
+                const u32 id = block * kBitsPerBlock + i * 8 + bit;
+                const SyncMode m = ModeFor(policy, id);
+                if (m == SyncMode::Off || m == SyncMode::State) {
+                    continue;
+                }
+                const bool had = (b[i] & (0x80u >> bit)) != 0;
+                const int g = NpcStateGroup(id);
+                if (g >= 0) {
+                    // an NPC state machine the own save had a bit of: put back exactly (host bits out too)
+                    bool own_group = false;
+                    for (u32 k = 0; k < 20 && !own_group; ++k) {
+                        own_group = GetBit(b, u32(g) * 20 + k);
+                    }
+                    if (own_group && m == SyncMode::Follow) {
+                        out.emplace_back(id, had);
+                    }
+                } else if (had) {
+                    out.emplace_back(id, true);  // own progress is never taken back
+                }
+            }
+        }
+    }
+    return out;
+}
+
 bool GuestApplier::ApplyOne(const FlagStore& store, const Policy& policy, u32 id, bool value) {
     const SyncMode m = ModeFor(policy, id);
     if (m == SyncMode::Off || (m == SyncMode::SetOnly && !value)) {
         ++n_.skipped;
+        return false;
+    }
+    if (OwnProtects(id, value, m)) {
+        bool own_now = false;
+        if (!store.ReadOwnSave(id, &own_now) || own_now != value) {
+            ++n_.kept_own;  // the host's NPC step stays in the host's world (overlay); the own save keeps its state
+        }
         return false;
     }
     bool cur = false;
@@ -2396,6 +2468,64 @@ void HostTick(Global& g, const FlagStore& store, const GameSnapshot& s, const Cl
     }
 }
 
+/// savequit083 (NW-79470ce): the guest's own pool before any host flag reached it, and its protection while
+/// summoned. A save written while the guest is in the host's world holds this pool (the game serializes the pool, the
+/// overlay is never saved), so whatever the pool holds is what a quit / window close / crash leaves behind. The
+/// baseline follows the pool while this player is not a guest (home, hosting: its own progress), freezes at the first
+/// guest frame, and in the host's world (load mode 1) every bit it lost or NPC state machine it changed is put back
+/// at once. Off: BB_PARTY_GUEST_KEEP_OWN=0.
+bool GuestKeepOwn() {
+    static const bool on = EnvOn("BB_PARTY_GUEST_KEEP_OWN", true);
+    return on;
+}
+
+void OwnSaveGuardTick(Global& g, const FlagStore& store, Role role) {
+    if (!GuestKeepOwn() || !store.Valid()) {
+        return;
+    }
+    static auto last = Clock::time_point{};
+    const auto now = Clock::now();
+    const bool due = std::chrono::duration<double>(now - last).count() >= (role == Role::Guest ? 1.0 : 2.0);
+    std::lock_guard<std::mutex> lk(g.mu);
+    const bool have = g.applier.HasOwnBaseline();
+    if (role != Role::Guest) {
+        if (store.LoadMode() != 0 || (have && !due)) {
+            return;
+        }
+    } else if (have && (store.LoadMode() != 1 || !due)) {
+        return;
+    }
+    last = now;
+    std::vector<u8> pool(std::size_t(kPoolBlocks) * kBlockBytes);
+    if (!SafeRead(store.Pool(), pool.data(), pool.size())) {
+        return;
+    }
+    if (role != Role::Guest || !have) {
+        g.applier.SetOwnBaseline(std::move(pool));
+        if (role == Role::Guest) {
+            Log("guest keeps its own save: baseline of the own pool taken before the host's flags (%s)",
+                store.LoadMode() == 1 ? "summoned" : "own world");
+        }
+        return;
+    }
+    const auto fix = g.applier.OwnRestores(pool.data(), g.policy);
+    std::size_t put = 0, shown = 0;
+    std::string list;
+    for (const auto& [id, v] : fix) {
+        if (store.WritePoolBit(id, v)) {
+            ++put;
+            if (shown++ < 8) {
+                list += (list.empty() ? "" : ",") + std::to_string(id) + (v ? ":1" : ":0");
+            }
+        }
+    }
+    if (put) {
+        Log("guest keeps its own save: %zu flag(s) of the own pool put back while summoned (%s%s)", put, list.c_str(),
+            fix.size() > shown ? ",..." : "");
+        RequestGameSave("own flags put back while summoned");
+    }
+}
+
 void GuestTick(Global& g, const FlagStore& store, u32 map_id) {
     perf::Scope z(perf::Zone::ProgressGuest);
     const bool mode0_window = g.stable >= kStableFrames && g.stable < kStableFrames + kMode0Window;
@@ -2436,6 +2566,11 @@ void GuestTick(Global& g, const FlagStore& store, u32 map_id) {
         static_cast<unsigned long long>(c.skipped - before.skipped),
         static_cast<unsigned long long>(c.failed - before.failed),
         static_cast<unsigned long long>(g.applier.cursor().last_seq()), g.applier.Held());
+    if (c.kept_own != before.kept_own) {
+        Log("guest keeps its own save: %llu host NPC step(s) not written into it (the host's world shows them, "
+            "the own quest states stay; BB_PARTY_GUEST_KEEP_OWN=0 shares them as before)",
+            static_cast<unsigned long long>(c.kept_own - before.kept_own));
+    }
     if (n > 0 && store.LoadMode() == 1) {
         // Summoned: the pool changed but the game may not save for a long time (seamless play).
         RequestGameSave("C2 host flags in the own pool");
@@ -2796,6 +2931,19 @@ std::size_t ApplyMapZonesFromSnapshot(const u8* blob, std::size_t size) {
     return bits;
 }
 
+static bool MirrorAfterLoad() {
+    static const bool on = EnvOn("BB_PARTY_MIRROR_AFTER_LOAD", true);
+    return on;
+}
+
+void RefreshWorldMirror(const char* why) {
+    Global& g = G();
+    if (!g.enabled || CurrentRole() != Role::Guest || !MirrorAfterLoad()) {
+        return;
+    }
+    GuestMirrorTick(g, true, why);
+}
+
 void OnVanillaSnapshotApplied() {
     Global& g = G();
     if (!g.enabled || CurrentRole() != Role::Guest) {
@@ -2935,8 +3083,14 @@ void Tick(const GameSnapshot& s) {
         return;
     }
     ++g.frame;
+    static bool was_loading = false;
+    const bool load_done = was_loading && s.world_up && !s.loading;
+    was_loading = !s.world_up || s.loading;
     if (CurrentRole() == Role::Guest) {
         GuestMirrorTick(g, false, nullptr);  // also while loading: before the host-world load reads it
+        if (load_done && MirrorAfterLoad()) {
+            RefreshWorldMirror("a map load finished");  // NW-3f9e317: the load can zero the overlay after the copy
+        }
     }
     if (!s.world_up || s.loading) {
         g.stable = 0;
@@ -3013,6 +3167,7 @@ void Tick(const GameSnapshot& s) {
             hook();
         }
     }
+    OwnSaveGuardTick(g, store, role);
     if (role == Role::Host && store.LoadMode() == 0) {
         HostTick(g, store, s, now);
     } else if (role == Role::Guest) {

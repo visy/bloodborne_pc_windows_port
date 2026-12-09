@@ -3,6 +3,7 @@
 // droogie/bbhost src/engine/np_test.cpp @8f2746c (GPL-3.0-or-later): world-up detection, the
 // Insight write and the bell events.
 #include "party_director.h"
+extern "C" void bbgpu_request_quit(void);  // bbgpu.cpp: the window's close button
 #include "../../../src/runtime_logdrain.h"
 #include "party_log_game.h"
 #include "../boot_marks.h"
@@ -3232,6 +3233,19 @@ void RunTravelSteps(State& st, const GameSnapshot& s, PartyRole role, Clock::tim
         const bool ok = RequestRemoSkip(&skippable);
         Log("test: %s: skip request %s (skippable bit %d)", TravelStepName(step.kind), ok ? "sent" : "NOT possible",
             skippable ? 1 : 0);
+    } else if (step.kind == TravelStep::GuestFlag && (step.args == "save" || step.args == "quit" || step.args == "kill")) {
+        // savequit083 test aids: guest_flag=save asks the game for a save now (as any autosave does), =quit is the
+        // window's close button / the pause menu's Quit to Desktop (bbgpu_request_quit), =kill ends the process at
+        // once (a crash: no exit path runs).
+        Log("test: guest_flag=%s %s", step.args.c_str(), DescribeHere(s).c_str());
+        if (step.args == "save") {
+            RequestGameSave("test aid guest_flag=save");
+        } else if (step.args == "quit") {
+            bbgpu_request_quit();
+        } else {
+            std::fflush(nullptr);
+            std::_Exit(3);
+        }
     } else if (step.kind == TravelStep::HostFlag || step.kind == TravelStep::GuestFlag) {
         // A story choice the game makes in a talk menu (e.g. 72100131 = refuse Gehrman): SetEventFlag.
         // "ID:0" clears it (a test save put back into its prologue: host_flag=12101021:0).
