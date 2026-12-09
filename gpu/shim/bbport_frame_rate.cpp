@@ -867,12 +867,16 @@ void BB_FR_SYSV SfxStepNow() {
 /// SprjSfx::Update (0x1f77bd0) hands the effect manager's update the one 1/30 it loads at 0x1f77d4a
 /// (0 for a still frame: the jne at 0x1f77d48 skips it). That load gets our step instead. The
 /// Uncap FPS++ patch turns the jne into a jump to its own load of the measured frame time: put back.
-bool HookSfxStep(bool hooks) {
+bool HookSfxStep(bool hooks, bool live_clock = false) {
     constexpr u64 site = 0x1f77d4a;
     u8* code = reinterpret_cast<u8*>(image_base + site);
-    constexpr u8 load[] = {0xc5, 0xfa, 0x10, 0x05, 0x1e, 0x14, 0x9b, 0x02}; // vmovss xmm0, [0x4929170]
+    constexpr u8 load_game[] = {0xc5, 0xfa, 0x10, 0x05, 0x1e, 0x14, 0x9b, 0x02}; // vmovss xmm0, [0x4929170]
+    // The Deltatime patch (Live mode) points the same load at its global step (0x535a908): vmovss xmm0, [rip+0x033e2bb6]
+    constexpr u8 load_live[] = {0xc5, 0xfa, 0x10, 0x05, 0xb6, 0x2b, 0x3e, 0x03};
     constexpr u8 jne[] = {0x75, 0x08}, uncap_jump[] = {0xeb, 0xa2};
-    if (std::memcmp(code, load, sizeof(load)) != 0) return false;
+    const u8* load = live_clock ? load_live : load_game;
+    constexpr std::size_t load_size = sizeof(load_game);
+    if (std::memcmp(code, load, load_size) != 0) return false;
     if (hooks) {
         if (std::memcmp(code - 2, jne, 2) != 0) return false;
         sfx_source = SfxSource::Hooks;
@@ -892,8 +896,8 @@ bool HookSfxStep(bool hooks) {
     e.Bytes({0x50, 0x48, 0xb8}); // push rax; movabs rax, &sfx_step (rax: the update to call)
     e.U64(reinterpret_cast<u64>(sfx_step));
     e.Bytes({0xc5, 0xfa, 0x10, 0x00, 0x58}); // vmovss xmm0, [rax]; pop rax
-    e.JmpAbs(image_base + site + sizeof(load));
-    if (!Detour(site, load, sizeof(load), e)) return false;
+    e.JmpAbs(image_base + site + load_size);
+    if (!Detour(site, load, load_size, e)) return false;
     return sfx_source != SfxSource::Measured || WriteCode(code - 2, jne, 2);
 }
 
@@ -1377,9 +1381,19 @@ void Install(unsigned char* image, std::uint64_t size) {
         const bool ok = InstallLive();
         if (ok) {
             InstallClothFix(true); // #37 (BB_CLOTH_FIX)
-            // The effects' step: the Deltatime patch redirects SprjSfx::Update's load (0x1f77d4e) to the live
-            // global step itself, so the hooks' whole-1/60-s step (HookSfxStep) is not installed in live mode.
-            std::printf("Live clock: effects step from the patch's global step (no 1/60 s quantising)\n");
+            // The effects' step: the Deltatime patch points SprjSfx::Update's load (0x1f77d4a) at the live global
+            // step, so the effects ran at the frame's own length: above 60 FPS Ebrietas's water and rock effects
+            // went erratic (#39; the game's effects are tuned for steps of whole 1/60 s, bbhost 6f735f4). Since
+            // 0.8.3 the hooks' whole-1/60-s step with the rest carried (HookSfxStep) is installed here too.
+            // BB_SFX_QUANT=0 keeps the frame's own step (0.8.0 - 0.8.2).
+            const char* quant = std::getenv("BB_SFX_QUANT");
+            if (quant && quant[0] == '0') {
+                std::printf("Live clock: effects step from the patch's global step (BB_SFX_QUANT=0: no 1/60 s quantising)\n");
+            } else if (sfx_step && HookSfxStep(true, true)) {
+                std::printf("Live clock: effects step in whole 1/60 s with the rest carried (#39; BB_SFX_QUANT=0 off)\n");
+            } else {
+                std::printf("Live clock: effects step from the patch's global step (the 1/60 s step is NOT installed: other code at 0x1f77d4a)\n");
+            }
             // The plants' wind force: the Deltatime patch hands the wind code the live step, which the wind uses
             // as the force too (V * step), so every long or short frame bent the plants by its own length (they
             // shook). The force takes the game's 1/60 (bbhost b2818b4, 5cee912), the wind's step half the live step.
