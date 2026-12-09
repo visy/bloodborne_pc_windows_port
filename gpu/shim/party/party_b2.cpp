@@ -5473,6 +5473,13 @@ bool ScriptedDeathWarpNow(u32 lamp, u32 stage, std::string* why = nullptr) {
     return deathrules::ScriptedDeathWarp(kidnap, moved);
 }
 
+/// BB_PARTY_HOST_DEATH_AFTER_KILL=0 (default on): a host death taken within seconds of a boss kill is
+/// not the lamp revive but the arena revive (NW-caceb74, the Moon Presence's ending).
+bool HostDeathAfterKillOn() {
+    static const bool on = !(std::getenv("BB_PARTY_HOST_DEATH_AFTER_KILL") && std::getenv("BB_PARTY_HOST_DEATH_AFTER_KILL")[0] == '0');
+    return on;
+}
+
 bool HostDeathIntercept() {
     if (!g_on.load() || (Role() != RoleHost && !SoloReviveTest())) {
         return false;
@@ -5521,6 +5528,14 @@ bool HostDeathIntercept() {
         if (v.boss_killed_late) {
             char b[96];
             std::snprintf(b, sizeof b, "boss killed %.1f s after the host's HP 0", kw.killed_at - g_local_death_at);
+            boss = b;
+        } else if (!v.boss_fight && HostDeathAfterKillOn() &&
+                   deathrules::KilledJustBeforeDeath(kw.killed, kw.killed_at, Now())) {
+            // NW-caceb74: the host died within seconds of the kill (a trade): the fight's death, up in the
+            // arena (not at the lamp, outside the arena's fog wall that only a load takes down).
+            v.boss_killed_late = true;
+            char b[96];
+            std::snprintf(b, sizeof b, "boss killed %.1f s before the host's death was taken", Now() - kw.killed_at);
             boss = b;
         }
     }
