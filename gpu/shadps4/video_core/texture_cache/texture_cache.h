@@ -135,6 +135,7 @@ public:
     /// bbport: a FindView result remembered by the caller for the same image and view info.
     struct ViewMemo {
         ImageId image_id{};
+        u64 image_uid = 0; ///< a freed image's slot is reused: the uid tells them apart
         const void* backing = nullptr;
         ImageViewId view_id{};
     };
@@ -290,6 +291,10 @@ public:
         image.DisassociateDepth();
         return {};
     }
+
+    /// The depth stencil image to sample in place of `image` through a view of `view_format`, or
+    /// none: only a stencil (R8) or depth (R16/R32) view is redirected (Nightwatch b615c639).
+    ImageId GetAssociatedDepth(Image& image, vk::Format view_format);
 
     enum class MetaType {
         CMask,

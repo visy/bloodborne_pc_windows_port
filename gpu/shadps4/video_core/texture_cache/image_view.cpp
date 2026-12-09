@@ -8,6 +8,11 @@
 #include "video_core/texture_cache/image.h"
 #include "video_core/texture_cache/image_view.h"
 
+#include "video_core/texture_cache/view_clamp.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
 #include <magic_enum/magic_enum.hpp>
 
 namespace VideoCore {
@@ -96,13 +101,6 @@ ImageView::ImageView(const Vulkan::Instance& instance, const ImageViewInfo& info
     if (!info.is_storage) {
         usage_ci.usage &= ~vk::ImageUsageFlagBits::eStorage;
     }
-    vk::ImageViewMinLodCreateInfoEXT min_lod_ci{};
-    if (info.min_lod != 0 && instance.IsImageViewMinLodSupported()) {
-        const float last_level =
-            static_cast<float>(info.range.base.level + info.range.extent.levels - 1);
-        min_lod_ci.minLod = std::min(static_cast<float>(info.min_lod) / 256.f, last_level);
-        usage_ci.pNext = &min_lod_ci;
-    }
     // When sampling D32/D16 texture from shader, the T# specifies R32/R16 format so adjust it.
     vk::Format format = info.format;
     vk::ImageAspectFlags aspect = image.aspect_mask;
@@ -117,6 +115,57 @@ ImageView::ImageView(const Vulkan::Instance& instance, const ImageViewInfo& info
         aspect = vk::ImageAspectFlagBits::eStencil;
     }
 
+    // bbport (Nightwatch 04938567 / b615c639): a colour view of a depth/stencil image is invalid
+    // Vulkan (NVIDIA builds it and the GPU reads past the image); said so a path that still makes
+    // one shows in the log.
+    if (format != image.info.pixel_format &&
+        (aspect & (vk::ImageAspectFlagBits::eDepth | vk::ImageAspectFlagBits::eStencil))) {
+        static std::atomic<u32> said{0};
+        if (said.fetch_add(1, std::memory_order_relaxed) < 20) {
+            std::printf("Texture view: a %s view of the %s image %ux%u at %#llx (invalid)\n",
+                        vk::to_string(format).c_str(),
+                        vk::to_string(image.info.pixel_format).c_str(), image.info.size.width,
+                        image.info.size.height,
+                        static_cast<unsigned long long>(image.info.guest_address));
+            std::fflush(stdout);
+        }
+    }
+    // bbport (Nightwatch 04938567): a view lies inside its image. A range past the image's last
+    // level or layer let the GPU read past its memory (device lost in loads). Clamped into the
+    // image (info, the view's cache key, is kept); said for the first ones. BB_VIEW_CLAMP=0: off.
+    SubresourceRange range = info.range;
+    const u32 image_levels = std::max(image.info.resources.levels, 1u);
+    const u32 image_layers = std::max(image.info.resources.layers, 1u);
+    static const bool clamp_enabled = ViewClamp::EnvOn("BB_VIEW_CLAMP");
+    if (clamp_enabled && (range.base.level + range.extent.levels > image_levels ||
+                          range.base.layer + range.extent.layers > image_layers)) {
+        static std::atomic<u32> said{0};
+        if (said.fetch_add(1, std::memory_order_relaxed) < 20) {
+            std::printf("Texture view past its image: levels %u+%u, layers %u+%u of an image "
+                        "%ux%u %s at %#llx (%#llx bytes) with %u levels, %u layers; clamped\n",
+                        range.base.level, range.extent.levels, range.base.layer,
+                        range.extent.layers, image.info.size.width, image.info.size.height,
+                        vk::to_string(image.info.pixel_format).c_str(),
+                        static_cast<unsigned long long>(image.info.guest_address),
+                        static_cast<unsigned long long>(image.info.guest_size), image_levels,
+                        image_layers);
+            std::fflush(stdout);
+        }
+        const auto fixed = ViewClamp::Clamp({range.base.level, range.extent.levels,
+                                             range.base.layer, range.extent.layers},
+                                            image_levels, image_layers);
+        range.base.level = fixed.base_level;
+        range.extent.levels = fixed.levels;
+        range.base.layer = fixed.base_layer;
+        range.extent.layers = fixed.layers;
+    }
+    vk::ImageViewMinLodCreateInfoEXT min_lod_ci{};
+    if (info.min_lod != 0 && instance.IsImageViewMinLodSupported()) {
+        const float last_level = static_cast<float>(range.base.level + range.extent.levels - 1);
+        min_lod_ci.minLod = std::min(static_cast<float>(info.min_lod) / 256.f, last_level);
+        usage_ci.pNext = &min_lod_ci;
+    }
+
     const vk::ImageViewCreateInfo image_view_ci = {
         .pNext = &usage_ci,
         .image = image.GetImage(),
@@ -125,10 +174,10 @@ ImageView::ImageView(const Vulkan::Instance& instance, const ImageViewInfo& info
         .components = info.mapping,
         .subresourceRange{
             .aspectMask = aspect,
-            .baseMipLevel = info.range.base.level,
-            .levelCount = info.range.extent.levels,
-            .baseArrayLayer = info.range.base.layer,
-            .layerCount = info.range.extent.layers,
+            .baseMipLevel = range.base.level,
+            .levelCount = range.extent.levels,
+            .baseArrayLayer = range.base.layer,
+            .layerCount = range.extent.layers,
         },
     };
     if (!IsViewTypeCompatible(info.type, image.info.type)) {

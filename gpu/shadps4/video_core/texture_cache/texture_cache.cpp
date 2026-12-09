@@ -31,6 +31,8 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/texture_cache/host_compatibility.h"
 #include "video_core/texture_cache/texture_cache.h"
+#include "video_core/renderer_vulkan/liverpool_to_vk.h"
+#include "video_core/texture_cache/view_clamp.h"
 #include "video_core/texture_cache/tile_manager.h"
 
 namespace VideoCore {
@@ -806,6 +808,38 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
     return new_image_id;
 }
 
+/// bbport (Nightwatch 0be48e30, from Supermedo d259c2f59 ClampViewRange): a view never reaches past
+/// the image FindImage resolved it to. A descriptor can resolve to an existing image with fewer
+/// mips or layers (another format or a smaller size at the same address, or a range a constant mip
+/// index moved); the range then ended beyond the image and its view read past the image's memory
+/// (device lost in loads). The range is in the whole texture's levels (AdjustView brings it to a
+/// reduced image after this). The first clamps are reported. BB_VIEW_CLAMP=0 turns it off.
+static void ClampViewRange(ImageViewInfo& view, const ImageInfo& whole) {
+    static const bool enabled = ViewClamp::EnvOn("BB_VIEW_CLAMP");
+    if (!enabled) {
+        return;
+    }
+    auto& range = view.range;
+    const ViewClamp::Range before{range.base.level, range.extent.levels, range.base.layer,
+                                  range.extent.layers};
+    if (ViewClamp::Fits(before, whole.resources.levels, whole.resources.layers)) {
+        return;
+    }
+    const auto after = ViewClamp::Clamp(before, whole.resources.levels, whole.resources.layers);
+    static std::atomic<u32> reported{0};
+    if (reported.fetch_add(1, std::memory_order_relaxed) < 8) {
+        std::printf("Texture cache: view mips %u+%u layers %u+%u clamped to image %#llx "
+                    "(%u mips, %u layers)\n",
+                    before.base_level, before.levels, before.base_layer, before.layers,
+                    static_cast<unsigned long long>(whole.guest_address), whole.resources.levels,
+                    whole.resources.layers);
+    }
+    range.base.level = after.base_level;
+    range.base.layer = after.base_layer;
+    range.extent.levels = after.levels;
+    range.extent.layers = after.layers;
+}
+
 ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
     const auto& info = desc.info;
     ASSERT(info.guest_address != 0);
@@ -858,6 +892,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
         if (cached.view_slice > 0) {
             desc.view_info.range.base.layer = cached.view_slice;
         }
+        ClampViewRange(desc.view_info, whole_info(image));
         AdjustView(image, desc.view_info);
         return cached.image_id;
     }
@@ -976,6 +1011,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
     if (view_slice > 0) {
         desc.view_info.range.base.layer = view_slice;
     }
+    ClampViewRange(desc.view_info, whole_info(image));
     AdjustView(image, desc.view_info);
 
     cached = FindImageCacheEntry{
@@ -999,6 +1035,18 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
 // bbport: the layer of an array or cube image that `size` bytes at `address` are exactly (one face of the
 // point lights' shadow cube cleared by a compute shader). Ported from deadinside28/bloodborne_pc
 // 0fc2921c (GPL-2.0-or-later) FindImageLayer, written for our texture cache.
+ImageId TextureCache::GetAssociatedDepth(Image& image, vk::Format view_format) {
+    // bbport (Nightwatch b615c639): only a stencil (R8) or depth (R16/R32) view can be served by the
+    // depth image. After a load the game reuses the stencil address for a colour target; sampling
+    // that through the depth image made a colour view of a D32S8 image (invalid Vulkan, device lost).
+    static const bool by_format = ViewClamp::EnvOn("BB_DEPTH_REDIRECT_FORMAT");
+    if (by_format && !Vulkan::LiverpoolToVK::IsFormatStencilCompatible(view_format) &&
+        !Vulkan::LiverpoolToVK::IsFormatDepthCompatible(view_format)) {
+        return {};
+    }
+    return GetAssociatedDepth(image);
+}
+
 ImageId TextureCache::FindImageLayer(VAddr address, size_t size, u32& layer) {
     ImageId found{};
     ForEachImageInRegion(address, size, [&](ImageId id, Image& image) {
@@ -1066,13 +1114,18 @@ ImageView& TextureCache::FindTexture(ImageId image_id, const ImageDesc& desc, Vi
         UpdateImage(image_id);
     }
     if (memo && !BbToggle::Disabled(BbToggle::TextureViewMemo)) {
-        if (memo->image_id == image_id && memo->backing == image.backing && memo->view_id) {
+        static const bool memo_uid = ViewClamp::EnvOn("BB_VIEW_MEMO_UID");
+        // bbport (Nightwatch 3e12fcf8): a freed image's slot and backing address are reused by the
+        // next image; without the uid the memo would hand out the freed image's destroyed view.
+        if (memo->image_id == image_id && (!memo_uid || memo->image_uid == image.image_uid) &&
+            memo->backing == image.backing && memo->view_id) {
             return slot_image_views[memo->view_id];
         }
         ImageView& view = image.FindView(desc.view_info);
         const auto& ids = image.backing->image_view_ids;
         const u32 last = image.backing->last_view;
         memo->image_id = image_id;
+        memo->image_uid = image.image_uid;
         memo->backing = image.backing;
         memo->view_id = last < ids.size() && &slot_image_views[ids[last]] == &view ? ids[last]
                                                                                     : ids.back();
