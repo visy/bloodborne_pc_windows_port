@@ -3511,7 +3511,7 @@ class BloodborneLauncher(tk.Tk):
         # Tall enough for the tallest settings tab when the screen allows (the tabs outgrew a fixed
         # 760); on a smaller screen the tabs are clipped, never the Launch row (build_ui).
         self.update_idletasks()
-        req_h = max(self.notebook.nametowidget(t).winfo_reqheight() for t in self.notebook.tabs())
+        req_h = max(t.winfo_reqheight() for t in self._tab_contents)  # the content, not the scroll page
         need = self.winfo_reqheight() - self.notebook.winfo_reqheight() + req_h + 40
         self.geometry(f"780x{max(760, min(need, self.winfo_screenheight() - 80))}")
 
@@ -4594,10 +4594,44 @@ class BloodborneLauncher(tk.Tk):
     # Settings tab helpers: a tab holds two side-by-side sections; a section is a grid of
     # checkboxes (full width) and label + combobox rows, each with a tooltip.
     def _tab(self, title: str) -> ttk.Frame:
-        tab = ttk.Frame(self.notebook, style="Card.TFrame", padding=(14, 10, 14, 12))
+        """A settings tab. Its content scrolls (scrollbar + mouse wheel) when the window is shorter
+        than the tab, e.g. at high Windows display scaling (#41). Returns the content frame; the
+        notebook page is `tab.page` (for notebook.select)."""
+        page = ttk.Frame(self.notebook, style="Card.TFrame")
+        canvas = tk.Canvas(page, bg="#252526", highlightthickness=0, borderwidth=0)
+        vscroll = ttk.Scrollbar(page, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=vscroll.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        tab = ttk.Frame(canvas, style="Card.TFrame", padding=(14, 10, 14, 12))
         tab.columnconfigure(0, weight=1, uniform="sections")
         tab.columnconfigure(1, weight=1, uniform="sections")
-        self.notebook.add(tab, text=title)
+        tab.page = page
+        page.content = tab
+        self._tab_contents = getattr(self, "_tab_contents", []) + [tab]
+        item = canvas.create_window(0, 0, window=tab, anchor="nw")
+
+        def refit(_event=None):
+            need = tab.winfo_reqheight()
+            if int(canvas.cget("height")) != need:
+                canvas.configure(height=need)  # the notebook asks for the whole tab when there is room
+            canvas.itemconfigure(item, width=canvas.winfo_width())
+            canvas.configure(scrollregion=(0, 0, 0, need))
+            short = canvas.winfo_height() > 1 and canvas.winfo_height() < need
+            if short and not vscroll.winfo_ismapped():
+                vscroll.pack(side="right", fill="y", before=canvas)
+            elif not short and vscroll.winfo_ismapped():
+                vscroll.pack_forget()
+                canvas.yview_moveto(0)
+
+        def wheel(event):
+            if vscroll.winfo_ismapped():
+                canvas.yview_scroll(int(-event.delta / 120) or (-1 if event.delta > 0 else 1), "units")
+
+        tab.bind("<Configure>", refit, add="+")
+        canvas.bind("<Configure>", refit, add="+")
+        page.bind("<Enter>", lambda e: self.bind_all("<MouseWheel>", wheel), add="+")
+        page.bind("<Leave>", lambda e: self.unbind_all("<MouseWheel>"), add="+")
+        self.notebook.add(page, text=title)
         return tab
 
     def _section(self, tab, column: int, title: str, row: int = 0) -> ttk.Frame:
@@ -7418,7 +7452,7 @@ class BloodborneLauncher(tk.Tk):
 
         party_problems = [] if warper else self.party_problems()
         if party_problems:
-            self.notebook.select(self.party_tab)
+            self.notebook.select(self.party_tab.page)
             messagebox.showerror("Party settings", "Fix the Party tab before launching:\n\n"
                                  + "\n".join(party_problems))
             return

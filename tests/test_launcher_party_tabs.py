@@ -169,7 +169,8 @@ class Window(unittest.TestCase):
 
     def tab(self, title):
         nb = self.win.notebook
-        return nb.nametowidget([t for t in nb.tabs() if nb.tab(t, "text").strip() == title][0])
+        page = nb.nametowidget([t for t in nb.tabs() if nb.tab(t, "text").strip() == title][0])
+        return getattr(page, "content", page)  # the scrolling page holds the tab's content frame
 
     def test_tabs_and_their_rows(self):
         L, w = self.L, self.win
