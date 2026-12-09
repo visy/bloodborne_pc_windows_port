@@ -680,6 +680,11 @@ set_target_properties(party-nat-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF
 if (WIN32)
     target_link_libraries(party-nat-test PRIVATE ws2_32 iphlpapi ole32 oleaut32)
 endif()
+# B2's peer event ops and which role may receive them (shim/party/party_b2_ops.h). ninja -C out/gpu party-b2-ops-test
+add_executable(party-b2-ops-test EXCLUDE_FROM_ALL ../tests/test_party_b2_ops.cpp)
+target_include_directories(party-b2-ops-test PRIVATE shim)
+target_compile_options(party-b2-ops-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+set_target_properties(party-b2-ops-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
 # Stale collision records on remote players (ChrPreStepHook): NPCs and the local player untouched.
 # ninja -C out/gpu party-collision-test
 add_executable(party-collision-test EXCLUDE_FROM_ALL ../tests/test_party_collision.cpp)
