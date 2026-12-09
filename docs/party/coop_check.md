@@ -23,10 +23,8 @@ join refusal ("another game version or dump", "turn on the same patches as the h
 site table (`patches/coop-sites.json`): the full hook set (`coop::InstalledHooks`) exists only in a running game, so the
 handshake still decides; this catches a different build before the guest knocks.
 
-Not done here: running it from the launcher's Play button. `launcher.py` already calls `game_check` before a start
-(`launcher.py` "Game Title & Version verification"); the call to `coop_check.run()` with a party configured belongs
-next to it, as a warning that lets the player go on.
-
 Tests: `tests/test_coop_check.py` (fixture folders: clean, wrong eboot, overlapping patch, broken save, busy port).
 
-The launcher logs the same lines (`[CO-OP CHECK]`) when PLAY is pressed in a party mode. It never blocks the start.
+The launcher logs the same lines (`[CO-OP CHECK]`) when PLAY is pressed in a party mode (host or join). The check runs
+on a background thread, so the window never waits for it, and it never blocks the start. `sites` hashes the table with
+CRLF read as LF, so a checkout with Windows line endings gives the same value.

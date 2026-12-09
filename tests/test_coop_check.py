@@ -28,6 +28,17 @@ def fixture_xml(name, offset):
 
 
 class Fingerprint(unittest.TestCase):
+    def test_sites_hash_ignores_line_endings(self):
+        lf, crlf = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        for root, nl in ((lf, b'\n'), (crlf, b'\r\n')):
+            (root / 'patches').mkdir()
+            (root / 'patches/coop-sites.json').write_bytes(nl.join([b'{', b'  "sites": []', b'}', b'']))
+        out, game = fixture_out(), Path(tempfile.mkdtemp())
+        a = cc.fingerprint(game, out, root=lf, image_hash='c' * 64)
+        b = cc.fingerprint(game, out, root=crlf, image_hash='c' * 64)
+        self.assertEqual(a['sites'], b['sites'])
+        self.assertNotEqual(a['sites'], 'none')
+
     def test_line_roundtrip_and_compare(self):
         out = fixture_out()
         game = Path(tempfile.mkdtemp())

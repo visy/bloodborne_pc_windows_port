@@ -7363,20 +7363,25 @@ class BloodborneLauncher(tk.Tk):
         mode = self.party_mode()
         if mode not in ("host", "join"):
             return
-        try:
-            scripts_dir = str(APP_DIR / "scripts")
-            if scripts_dir not in sys.path:
-                sys.path.insert(0, scripts_dir)
-            import coop_check
-            result = coop_check.run(str(game_dir), str(APP_DIR / "user"), APP_DIR / "out",
-                                    party_port(self.party_port_var.get()), APP_DIR)
-            self.log(f"[CO-OP CHECK] fingerprint: {coop_check.fingerprint_line(result['fingerprint'])}")
-            for check in result["checks"]:
-                self.log(f"[CO-OP CHECK] [{check['status'].upper()}] {check['id']}: {check['what']}")
-                if check["fix"] and check["status"] in (coop_check.WARN, coop_check.FAIL):
-                    self.log(f"[CO-OP CHECK]        fix: {check['fix']}")
-        except Exception as ex:  # a report only
-            self.log(f"[CO-OP CHECK] skipped: {ex}")
+        port = party_port(self.party_port_var.get())  # tk variable: read here, on the UI thread
+
+        def work():
+            # The check hashes the whole eboot image, decodes the party saves and binds the party port: seconds of
+            # work that must not freeze the window when PLAY is pressed, so it runs here and reports through the log queue.
+            try:
+                scripts_dir = str(APP_DIR / "scripts")
+                if scripts_dir not in sys.path:
+                    sys.path.insert(0, scripts_dir)
+                import coop_check
+                result = coop_check.run(str(game_dir), str(APP_DIR / "user"), APP_DIR / "out", port, APP_DIR)
+                self.log_queue.put(f"[CO-OP CHECK] fingerprint: {coop_check.fingerprint_line(result['fingerprint'])}")
+                for check in result["checks"]:
+                    self.log_queue.put(f"[CO-OP CHECK] [{check['status'].upper()}] {check['id']}: {check['what']}")
+                    if check["fix"] and check["status"] in (coop_check.WARN, coop_check.FAIL):
+                        self.log_queue.put(f"[CO-OP CHECK]        fix: {check['fix']}")
+            except Exception as ex:  # a report only
+                self.log_queue.put(f"[CO-OP CHECK] skipped: {ex}")
+        threading.Thread(target=work, daemon=True, name="coop-check").start()
 
     def warn_patch_party_overlap(self):
         """Party on: log the enabled patches that write the same bytes as a "Party: " patch (e.g. a 60 FPS++ of another

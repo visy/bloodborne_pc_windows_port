@@ -57,6 +57,15 @@ def _file_sha256(path):
         return 'none'
 
 
+def _text_sha256(path):
+    """SHA-256 of a text file with CRLF read as LF: a checkout with another line ending is the same table."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return 'none'
+    return hashlib.sha256(data.replace(b'\r\n', b'\n')).hexdigest()
+
+
 def fingerprint(game, out_dir, root=ROOT, image_hash=None):
     """{'build','eboot','params','patches','mods','sites'}: full values ('none' when not known)."""
     root = Path(root)
@@ -76,7 +85,7 @@ def fingerprint(game, out_dir, root=ROOT, image_hash=None):
         'params': _file_sha256(Path(game) / PARAMS) if game else 'none',
         'patches': _identity_hash(Path(out_dir) / 'party_patch_hash.txt'),
         'mods': _identity_hash(Path(out_dir) / 'party_mods.txt'),
-        'sites': _file_sha256(root / 'patches/coop-sites.json'),
+        'sites': _text_sha256(root / 'patches/coop-sites.json'),
     }
 
 
