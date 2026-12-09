@@ -276,6 +276,9 @@ struct LinkConfig {
     // Guest: the DHT rendezvous (party_rdv.h, opt-in) announces us, so a host without an open port
     // can find us; only changes the failure hint (host_no_answer_hint).
     bool auto_punch = false;
+    // Host: log a member whose vitals no unmodified game shows (party_cheat_watch.h; report only, off by default;
+    // bbport.ini party_cheat_watch, env BB_PARTY_CHEAT_WATCH=1).
+    bool cheat_watch = false;
     // Host: lock out an address after repeated wrong passwords (AuthThrottle). Only the fuzzer
     // turns it off (its random handshakes come from 127.0.0.1 like its real members).
     bool auth_throttle = true;

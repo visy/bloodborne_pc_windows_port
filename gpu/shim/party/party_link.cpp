@@ -774,9 +774,12 @@ void apply_link_env(LinkConfig& cfg) {
     }
 }
 
-static bool cheat_watch_on() {
+// Off by default: the config (bbport.ini party_cheat_watch, which the env BB_PARTY_CHEAT_WATCH=1/0 overrides in the game)
+// or, for the link tests that have no settings, the env alone.
+static bool cheat_watch_on(const LinkConfig& cfg) {
     const char* v = std::getenv("BB_PARTY_CHEAT_WATCH");
-    return !(v && v[0] == '0');
+    if (v && v[0] == '0') return false;
+    return cfg.cheat_watch || (v && v[0] == '1');
 }
 
 struct PartyLink::Impl {
@@ -1759,7 +1762,7 @@ struct PartyLink::Impl {
             read_vitals_extras(r, &e, 1);
             e.slot = m.slot;
             if (!sanitize_vitals(e)) break;
-            if (cheat_watch_on())  // report only: the host's log names what no unmodified game shows; nobody is refused
+            if (cheat_watch_on(cfg))  // report only: the host's log names what no unmodified game shows; nobody is refused
                 for (const CheatFinding& f : JudgeVitals(e, &m.cheat_said))
                     log("party link: cheat watch (" + std::string(SuspicionName(f.level)) + ") " + m.name + ": " + f.text);
             m.vitals = e;

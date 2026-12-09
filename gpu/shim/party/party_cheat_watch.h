@@ -4,7 +4,8 @@
 // The idea, the limits and the wording come from the Yharnam Together team's cheat watch (server/coop/cheat_watch.h,
 // shadNet project, GPL-2.0-or-later), which looks at a whole character sheet through its server. A peer-to-peer host
 // receives much less: the vitals (HP, stamina, level), so only what they can show is judged here. It never refuses,
-// kicks or bans anybody: the host's log says what was seen, once per kind and member. BB_PARTY_CHEAT_WATCH=0 turns it off.
+// kicks or bans anybody: the host's log says what was seen, once per kind and member. It is off by default: bbport.ini
+// party_cheat_watch (System menu / launcher), env BB_PARTY_CHEAT_WATCH=1/0 over it.
 //
 // Pure (no network, no game), unit-tested in tests/test_party_cheat_watch.cpp.
 #pragma once
@@ -35,7 +36,7 @@ inline const char* SuspicionName(Suspicion s) {
     switch (s) {
     case Suspicion::Info: return "info";
     case Suspicion::Likely: return "likely";
-    case Suspicion::Certain: return "certain";
+    case Suspicion::Certain: return "suspected";  // a bad read of the vitals is possible too
     }
     return "?";
 }

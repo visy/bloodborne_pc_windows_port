@@ -208,7 +208,7 @@ PARTY_INI_SWITCHES = [
 # other game settings; written one key at a time): (key, the game's default).
 PARTY_INI_FLAGS = [
     ("party_hud", True), ("party_name_tags", True), ("party_glow_off", True), ("party_npc_talk", True),
-    ("party_pings", True), ("party_chat", False), ("party_chat_receive", True), ("party_name_colours", False), ("party_look_sync", False), ("party_parallel_follow", True), ("party_settled_drop", True), ("party_load_beside", True), ("party_quick_rejoin", True), ("party_nw_direct", False), ("party_map_marks", False), ("party_hud_ping", True), ("party_through_walls", False), ("party_stain_marker", False),
+    ("party_pings", True), ("party_chat", False), ("party_chat_receive", True), ("party_name_colours", False), ("party_look_sync", False), ("party_parallel_follow", True), ("party_settled_drop", True), ("party_load_beside", True), ("party_quick_rejoin", True), ("party_nw_direct", False), ("party_map_marks", False), ("party_cheat_watch", False), ("party_hud_ping", True), ("party_through_walls", False), ("party_stain_marker", False),
     ("party_friendly_fire", False), ("party_share_lamps", True), ("party_guests_bring_lamps", False),
     # 0.7.3 (launchtabs): rows the game's menus had and the launcher had not
     ("party_toasts", True), ("party_conn_warnings", True), ("party_guest_lamps", True),
@@ -530,6 +530,10 @@ MY_PARTY_TAB = [
          "A spot you mark on the in-game map (right click, R3 or P) shows on every companion's map, and theirs "
          "on yours. Needs the in-game map. Also in the game: System > Party Settings > My party: Chat & markers. Default: off "
          "(bbport.ini party_map_marks)."),
+        ("check", "party_cheat_watch", "Log suspicious party vitals (host)",
+         "When you host: your log names a member whose level, max HP or max stamina no unmodified game shows (the "
+         "player's name is in the line, and the logs you share). Report only: nobody is refused, kicked or banned. "
+         "Also in the game: System > Party Settings > My party: Chat & markers. Default: off (bbport.ini party_cheat_watch)."),
     ]),
     (0, 2, "Look & notices", [
         ("check", "party_glow_off", "Companions without glow",
@@ -3820,6 +3824,7 @@ class BloodborneLauncher(tk.Tk):
         self.party_nw_direct = tk.BooleanVar(value=ini_flag(bbport_ini_path(), "party_nw_direct", False))
         self.party_quick_rejoin = tk.BooleanVar(value=ini_flag(bbport_ini_path(), "party_quick_rejoin", True))
         self.party_map_marks = tk.BooleanVar(value=ini_flag(bbport_ini_path(), "party_map_marks", False))
+        self.party_cheat_watch = tk.BooleanVar(value=ini_flag(bbport_ini_path(), "party_cheat_watch", False))
         # The marker on the own lost-echoes bloodstain (bbport.ini party_stain_marker, off by default).
         self.party_stain_marker = tk.BooleanVar(value=ini_flag(bbport_ini_path(), "party_stain_marker", False))
         # I1 friendly fire / PvP: a host rule (bbport.ini party_friendly_fire, off by default).

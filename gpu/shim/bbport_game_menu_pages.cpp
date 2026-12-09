@@ -1888,6 +1888,11 @@ void DefineAll() {
     own(&Values::party_map_marks, "Shared map markers", "Общие метки на карте",
         "Off by default. A spot you mark on the map (right click, R3 or P) shows on every companion's map",
         "Выкл. по умолчанию. Метка на карте (ПКМ, R3 или P) видна на картах всех спутников");
+    own(&Values::party_cheat_watch, "Log suspicious party vitals (host)", "Журнал подозрительных показателей (хост)",
+        "Off by default. Host: the log notes a member whose level, max HP or max stamina no unmodified game shows. "
+        "Report only, nobody is refused or kicked. Takes effect when you start hosting",
+        "Выкл. по умолчанию. Хост: в журнал пишется участник с уровнем, здоровьем или выносливостью, невозможными в "
+        "обычной игре. Только отчёт. Действует при старте хоста");
 
     // ---- My party: Look & notices: how companions are drawn on this screen, the join / leave notices ----
     AddPage("My party: Look & notices", "Моя группа: вид, оповещ.", "Yours: how the other hunters look on your screen, join/leave notices, NPC dialogue (bbport)",
