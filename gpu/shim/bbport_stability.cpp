@@ -28,6 +28,9 @@
 //   BB_SF_TEXT_GUARD=0     a text shown before its layout exists is not guarded (+0x12d5e0 / +0x12df80)
 //   BB_FMOD_RING_GUARD=0   a sound freed while still in FMOD's sound ring is not taken out first (+0xdab3a0)
 //   BB_MOVIE_DRAW_WAIT=0   the attract movie's frame draw / close (+0x28fe7c0 / +0x28fe2e0) do not wait for GXRenderThread
+//   BB_SF_MESH_GUARD=0     a UI mesh fill into a buffer with no memory (+0x10b3406) is not skipped (Nightwatch 8f108d99)
+//   BB_NPC_TALK_GUARD=0    an NPC talk target the game cannot find (+0x17bcb59) crashes again (Supermedo/Nightwatch)
+//   BB_EVENT_DATA_GUARD=0  an online event with no data (+0x1eb3de8) is read through null again
 //   BB_HAVOK_EVENT_GUARD=0 a Havok behaviour event of a freed animation (+0x1a21100 / +0xf5bc30) crashes
 //                          again instead of being skipped (crash handler: src/probe.c, src/havok_event_guard.h)
 //   BB_TASK_STEAL=1        (default off, pending an A/B) render task stealing byte on; 2 = A/B test aid (experiment bit 512)
@@ -190,6 +193,13 @@ struct Emitter {
     /// jmp rel32 / jz rel32 to an absolute address (in the image).
     void JmpTo(u64 target) {
         Bytes({0xe9});
+        std::int32_t rel = 0;
+        ok &= Rel32(at + size + 4, target, rel);
+        U32(u32(rel));
+    }
+    /// jz rel32 to an absolute address (in the image).
+    void JzTo(u64 target) {
+        Bytes({0x0f, 0x84});
         std::int32_t rel = 0;
         ok &= Rel32(at + size + 4, target, rel);
         U32(u32(rel));
@@ -2105,6 +2115,141 @@ void CpuSaveReport() {
     std::fflush(stdout);
 }
 
+// ======================================================================================
+// 19. Three guest crash guards ported from Nightwatch (vladtepes22; its bbport_crash_guards.cpp,
+// commits 8f108d99, 8396b810, e348e87d). Same eboot numbering as this file. Each site is compared
+// byte for byte first; a site that differs is left alone with a log line.
+//
+// a) Scaleform mesh fill into a buffer with no memory. BB_SF_MESH_GUARD=0: off. The UI renderer's
+// mesh fill (+0x10b33a0, GXRenderThread; called per mesh from +0x11df17) asks the mesh buffer for
+// its data pointer (vtable +0x78, at +0x10b3402), adds the mesh's offset (+0x10b3406) and copies
+// the vertices there. Guests in co-op crashed with that pointer null (memcpy to 0x20), mostly at
+// the host's lamp travel. A fill whose destination lies in the null page is skipped (to the
+// function's epilogue at +0x10b349f), so that mesh misses its draw data once.
+// ======================================================================================
+constexpr u64 kMeshFillAdd = 0x10b3406;  // add r13, [rbp-0x50]; mov [rbp-0x50], r13
+constexpr u8 kMeshFillAddBytes[] = {0x4c, 0x03, 0x6d, 0xb0, 0x4c, 0x89, 0x6d, 0xb0};
+constexpr u64 kMeshFillNext = 0x10b340e; // and rbx, -2
+constexpr u64 kMeshFillEnd = 0x10b349f;  // the stack check and epilogue
+constexpr u8 kMeshFillEndBytes[] = {0x48, 0x8b, 0x05}; // mov rax, [rip + ...]
+std::atomic<u64> mesh_skipped{0};
+
+BB_SYSV void MeshSkipped(u64 destination) {
+    const u64 n = ++mesh_skipped;
+    if (LogThis(n)) {
+        std::printf("Stability: sf mesh: fill into 0x%llx skipped (the mesh buffer has no memory; %llu so far)\n",
+                    ull(destination), ull(n));
+        std::fflush(stdout);
+    }
+}
+
+void MeshReport() {
+    if (const u64 n = mesh_skipped.load()) {
+        std::printf("Stability: sf mesh: %llu fills into a buffer with no memory skipped\n", ull(n));
+        std::fflush(stdout);
+    }
+}
+
+bool InstallMeshGuard() {
+    if (!MatchesBytes(kMeshFillAdd, kMeshFillAddBytes, sizeof(kMeshFillAddBytes)) ||
+        !MatchesBytes(kMeshFillEnd, kMeshFillEndBytes, sizeof(kMeshFillEndBytes))) {
+        std::printf("Stability: sf mesh: guest +0x%llx is not the expected code; left alone\n", ull(kMeshFillAdd));
+        return false;
+    }
+    const u64 base = reinterpret_cast<u64>(image);
+    Emitter e = NewStub();
+    e.Bytes({0x4c, 0x03, 0x6d, 0xb0});                   // add r13, [rbp-0x50]
+    e.Bytes({0x49, 0x81, 0xfd, 0x00, 0x00, 0x01, 0x00}); // cmp r13, 0x10000
+    e.Bytes({0x72, 0x09});                               // jb skip (over the next 9 bytes)
+    e.Bytes({0x4c, 0x89, 0x6d, 0xb0});                   // mov [rbp-0x50], r13
+    e.JmpTo(base + kMeshFillNext);
+    // skip: only callee-saved registers and the frame are live here (the call before clobbered the rest).
+    e.SaveVolatile();
+    e.Bytes({0x4c, 0x89, 0xef}); // mov rdi, r13
+    e.CallAbs(reinterpret_cast<const void*>(&MeshSkipped));
+    e.RestoreVolatile();
+    e.JmpTo(base + kMeshFillEnd);
+    const u64 stub = PlaceStub(e);
+    if (!stub) {
+        std::printf("Stability: sf mesh: no stub space; left alone\n");
+        return false;
+    }
+    return WriteBranch(kMeshFillAdd, 0xe9, stub, sizeof(kMeshFillAddBytes) - 5);
+}
+
+// ======================================================================================
+// b) NPC talk target (Supermedo 1a4ba07ad "NPC Talk Crash Fix", via Nightwatch 8396b810).
+// BB_NPC_TALK_GUARD=0: off. The event / NPC talk routine at +0x17bca.. walks a list of talk
+// entries and, for each, looks the target up (call +0x2045bc0 on the entry's pointer) and calls
+// virtual method 0x470 on the result with no null check; a missing target faults at +0x17bcb59
+// (mov rcx, [rax]). The nop padding at +0x17bcb33 takes a check (test rax, rax; je loop head at
+// +0x17bcb40; mov rcx, [rax]; jmp back to +0x17bcb5c) and the load becomes a jump to it, so a
+// missing target counts as "not matching" and the loop goes on.
+// ======================================================================================
+constexpr u64 kTalkPad = 0x17bcb33, kTalkLoad = 0x17bcb59, kTalkCall = 0x17bcb54, kTalkLookup = 0x2045bc0;
+
+bool InstallNpcTalkGuard() {
+    const bool ok = CallsTo(kTalkCall, kTalkLookup) && Matches(kTalkLoad, {0x48, 0x8b, 0x08}) &&
+                    Matches(kTalkPad, {0x66, 0x66, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}) &&
+                    Matches(0x17bcb40, {0x41, 0xff, 0xc4}) && Matches(0x17bcb5c, {0x48, 0x89, 0xc7});
+    if (!ok) {
+        std::printf("Stability: npc talk: guest +0x%llx is not the expected code; left alone\n", ull(kTalkLoad));
+        return false;
+    }
+    // Both sites are written whole or not at all (the checks above cover both).
+    static const u8 pad[13] = {0xeb, 0x0b, 0x48, 0x85, 0xc0, 0x74, 0x06, 0x48, 0x8b, 0x08, 0xeb, 0x1d, 0x90};
+    std::memcpy(image + kTalkPad, pad, sizeof(pad));
+    image[kTalkLoad] = 0xeb;
+    image[kTalkLoad + 1] = 0xda;
+    image[kTalkLoad + 2] = 0x90;
+    std::printf("Stability: npc talk: a missing talk target counts as not matching (guard installed)\n");
+    return true;
+}
+
+// ======================================================================================
+// c) Online event without its data (Supermedo f1999924d, via Nightwatch e348e87d).
+// BB_EVENT_DATA_GUARD=0: off. The game's event description (+0x1eb3d10, called from +0x1e8a920)
+// returns whether it could describe the event: r13 is the event, r12 its data, and the low byte of
+// r12 the answer; an event type it does not know goes to +0x1eb3dd0 (xor r12d, r12d: "could not").
+// Case 0 of its switch (+0x1eb3de8: add r12, 0x80; lea rdi, [rbp-0xa0]) copies a string from the
+// data + 0x80 with no check of the data, which was null after an ss.info request timed out (read
+// at +0x1eb56b7). A stub tests r12 first and, with no data, goes the way an unknown event goes;
+// with data it runs the case's own first two instructions and carries on at +0x1eb3df3.
+// ======================================================================================
+constexpr u64 kEventCase = 0x1eb3de8, kEventUnknown = 0x1eb3dd0, kEventCaseRest = 0x1eb3df3;
+constexpr u8 kEventCaseBytes[] = {0x49, 0x83, 0xec, 0x80, 0x48, 0x8d, 0xbd, 0x60, 0xff, 0xff, 0xff};
+constexpr u8 kEventUnknownBytes[] = {0x45, 0x31, 0xe4, 0xe9};
+constexpr u8 kEventRestBytes[] = {0x4c, 0x89, 0xe6, 0xe8}; // mov rsi, r12; call
+static_assert(kEventCase + sizeof(kEventCaseBytes) == kEventCaseRest);
+
+bool InstallEventDataGuard() {
+    if (!MatchesBytes(kEventCase, kEventCaseBytes, sizeof(kEventCaseBytes)) ||
+        !MatchesBytes(kEventUnknown, kEventUnknownBytes, sizeof(kEventUnknownBytes)) ||
+        !MatchesBytes(kEventCaseRest, kEventRestBytes, sizeof(kEventRestBytes))) {
+        std::printf("Stability: event data: guest +0x%llx is not the expected code; left alone\n", ull(kEventCase));
+        return false;
+    }
+    const u64 base = reinterpret_cast<u64>(image);
+    Emitter e = NewStub();
+    e.Bytes({0x4d, 0x85, 0xe4}); // test r12, r12
+    e.JzTo(base + kEventUnknown);
+    for (const u8 b : kEventCaseBytes) {
+        e.Bytes({b});
+    }
+    e.JmpTo(base + kEventCaseRest);
+    const u64 stub = PlaceStub(e);
+    if (!stub) {
+        std::printf("Stability: event data: no stub space; left alone\n");
+        return false;
+    }
+    if (!WriteBranch(kEventCase, 0xe9, stub, sizeof(kEventCaseBytes) - 5)) {
+        std::printf("Stability: event data: the stub is out of reach; left alone\n");
+        return false;
+    }
+    std::printf("Stability: event data: an online event with no data counts as not described (guard installed)\n");
+    return true;
+}
+
 } // namespace
 
 void LogCpuSave() {
@@ -2161,6 +2306,12 @@ void PatchImage(unsigned char* image_, std::uint64_t size) {
     note(std::string("fmod-ring-guard ") + (fmod_ring ? "on" : "off"));
     movie_wait_on = On("BB_MOVIE_DRAW_WAIT") && stub_page && InstallMovieWait();
     note(std::string("movie-wait ") + (movie_wait_on ? "on" : "off"));
+    const bool mesh_guard = On("BB_SF_MESH_GUARD") && stub_page && InstallMeshGuard();
+    note(std::string("sf-mesh-guard ") + (mesh_guard ? "on" : "off"));
+    const bool npc_talk = On("BB_NPC_TALK_GUARD") && InstallNpcTalkGuard();
+    note(std::string("npc-talk-guard ") + (npc_talk ? "on" : "off"));
+    const bool event_data = On("BB_EVENT_DATA_GUARD") && stub_page && InstallEventDataGuard();
+    note(std::string("event-data-guard ") + (event_data ? "on" : "off"));
     // The Havok behaviour event guard is in the crash handler (src/probe.c, src/havok_event_guard.h):
     // only reported here, with the same byte check it makes on the first fault.
     note(std::string("havok-event-guard ") +
@@ -2183,8 +2334,9 @@ void PatchImage(unsigned char* image_, std::uint64_t size) {
     const bool steal = steal_mode && InstallTaskSteal(steal_mode);
     note(std::string("task-steal ") + (steal ? (steal_mode == 1 ? "on" : "installed, off") : "off"));
     cpusave_installed = barrier || pool_cache || steal;
-    if (sf_lock_on || sf_guard_on || fmod_ring || movie_wait_on || cpusave_installed) {
+    if (sf_lock_on || sf_guard_on || fmod_ring || movie_wait_on || mesh_guard || cpusave_installed) {
         std::atexit([] {
+            MeshReport();
             SfReport();
             FmodReport();
             MovieReport();

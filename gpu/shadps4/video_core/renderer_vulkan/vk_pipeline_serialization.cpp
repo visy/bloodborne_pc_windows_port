@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <new>
+#include <tuple>
 #include <thread>
 #include <array>
 #include <unordered_set>
@@ -1273,23 +1275,47 @@ void PipelineCache::SaveDriverPipelineCache(bool wait) {
     if (!pipeline_cache || !DriverPipelineCacheEnabled()) {
         return;
     }
-    std::scoped_lock lock{driver_cache_mutex};
     auto& db = Storage::DataBase::Instance();
-    if (!db.IsOpened()) {
-        return;
+    // bbport (Nightwatch a263a7dd, Supermedo 7d6d64ef): the copy of the driver data is made under
+    // the lock, the disk flush (seconds when the PC pages) happens without it. A machine that is
+    // out of memory (bad_alloc in the copy, seen with a 20 GB commit limit) skips this save and
+    // tries again at the next one instead of crashing. BB_DRIVER_CACHE_LOCK=0: flush under the lock.
+    static const bool outside_lock = [] {
+        const char* env = std::getenv("BB_DRIVER_CACHE_LOCK");
+        return !(env && env[0] == '0');
+    }();
+    {
+        std::unique_lock lock{driver_cache_mutex};
+        if (!db.IsOpened()) {
+            return;
+        }
+        std::vector<u8> data;
+        try {
+            vk::Result result{};
+            std::tie(result, data) = instance.GetDevice().getPipelineCacheData(*pipeline_cache);
+            if (result != vk::Result::eSuccess || data.empty()) {
+                LOG_WARNING(Render, "Driver pipeline cache not readable: {}",
+                            vk::to_string(result));
+                return;
+            }
+            const u64 hash = XXH3_64bits(data.data(), data.size());
+            if (hash == driver_cache_saved_hash) {
+                return;
+            }
+            std::printf("Pipeline cache: driver pipeline binaries saved (%zu KB)\n",
+                        data.size() / 1024);
+            db.Save(Storage::BlobType::PipelineBinary, GetDriverCacheKey(), std::move(data));
+            driver_cache_saved_hash = hash;
+        } catch (const std::bad_alloc&) {
+            std::printf("Pipeline cache: driver pipeline binaries not saved (out of memory), "
+                        "will try again\n");
+            return;
+        }
+        if (wait && !outside_lock) {
+            db.Flush();
+            return;
+        }
     }
-    auto [result, data] = instance.GetDevice().getPipelineCacheData(*pipeline_cache);
-    if (result != vk::Result::eSuccess || data.empty()) {
-        LOG_WARNING(Render, "Driver pipeline cache not readable: {}", vk::to_string(result));
-        return;
-    }
-    const u64 hash = XXH3_64bits(data.data(), data.size());
-    if (hash == driver_cache_saved_hash) {
-        return;
-    }
-    driver_cache_saved_hash = hash;
-    std::printf("Pipeline cache: driver pipeline binaries saved (%zu KB)\n", data.size() / 1024);
-    db.Save(Storage::BlobType::PipelineBinary, GetDriverCacheKey(), std::move(data));
     if (wait) {
         db.Flush();
     }
