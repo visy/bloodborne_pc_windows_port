@@ -345,6 +345,19 @@ inline bool KilledAfterHp0(bool hp0_in_fight, bool boss_killed, double hp0_at, d
     return hp0_in_fight && boss_killed && hp0_at > 0 && gone_at >= hp0_at && taken_at - hp0_at < kLateKillWindow;
 }
 
+// ---- A phase change is no kill (NW-6755437, ludwig083) ----
+// Ludwig's second-phase scene (event 13404825) hides his first health bar (EMEVD 2003[11] off) and shows the
+// second bar (his second chr) seconds later. In that gap no living bar is up and the first chr reads as gone,
+// which looked like the boss's death: a dead host in the limbo got up in the arena in the middle of the
+// transition (and a guest's held death ended the same way). A bar the game HID (not cleared by its defeat event
+// 2003[12], not reset by a load) holds the limbo for kPhaseGapWindow s; a new bar ends the hold at once (the boss
+// fights on), the window's end is "the bar went without a kill" (the respawn load, as before).
+// BB_PARTY_BOSS_PHASE_HOLD=0 switches it off.
+constexpr double kPhaseGapWindow = 30.0;
+inline bool PhaseGapHolds(bool on, double hidden_age_s) {
+    return on && hidden_age_s >= 0 && hidden_age_s < kPhaseGapWindow;
+}
+
 // ---- The host's death is taken just after the boss was killed (NW-caceb74, moon083) ----
 // A host that dies within seconds of the guests' kill (the boss's last blow, a trade) has no living
 // bar left when its death is taken, so it got the lamp revive (up at the lamp, no load). The
