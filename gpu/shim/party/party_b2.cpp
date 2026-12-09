@@ -13837,6 +13837,15 @@ bool OnHostTravel(const TravelIntent& t) {
     return BeginRejoin(t, false, false, par_on && !refusal);
 }
 
+// BB_PARTY_B2_ROLES=0 turns the sender-direction check of B2 events off (on by default; for ruling it out only).
+static bool b2_roles_on() {
+    static const bool on = [] {
+        const char* v = std::getenv("BB_PARTY_B2_ROLES");
+        return !(v && v[0] == '0');
+    }();
+    return on;
+}
+
 void OnLinkEvent(int from_slot, const std::string& body) {
     if (!g_on.load()) {
         return;
@@ -13845,7 +13854,7 @@ void OnLinkEvent(int from_slot, const std::string& body) {
     // 1.. for a guest. An op only a guest sends does not come from the host, and one only the host sends does not come
     // from a guest.
     const b2ops::Op op = b2ops::ClassifyOp(body, dsummon::KindOf(body) != dsummon::Kind::None);
-    if (!b2ops::MayCome(op, from_slot)) {
+    if (b2_roles_on() && !b2ops::MayCome(op, from_slot)) {
         static std::atomic<int> refused{0};
         if (refused.fetch_add(1) < 20) {
             Log("B2 event refused: %s cannot come from slot %d (%s)", b2ops::OpName(op), from_slot,

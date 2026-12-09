@@ -774,6 +774,20 @@ void apply_link_env(LinkConfig& cfg) {
     }
 }
 
+// Kill switches for the 0.8.3 hardening (on by default; set to 0 only to rule one out when a join misbehaves).
+static bool env_not_zero(const char* name) {
+    const char* v = std::getenv(name);
+    return !(v && v[0] == '0');
+}
+static bool frame_limits_on() {  // BB_PARTY_FRAME_LIMITS=0: every frame type may be as long as an event again
+    static const bool on = env_not_zero("BB_PARTY_FRAME_LIMITS");
+    return on;
+}
+static bool member_identity_on() {  // BB_PARTY_MEMBER_IDENTITY=0: a name takes a kept slot from any address, a kick bans the name only
+    static const bool on = env_not_zero("BB_PARTY_MEMBER_IDENTITY");
+    return on;
+}
+
 // Off by default: the config (bbport.ini party_cheat_watch, which the env BB_PARTY_CHEAT_WATCH=1/0 overrides in the game)
 // or, for the link tests that have no settings, the env alone.
 static bool cheat_watch_on(const LinkConfig& cfg) {
@@ -914,11 +928,13 @@ struct PartyLink::Impl {
     static constexpr std::size_t kMaxBans = 64;
     bool is_banned_conn(const Conn* c) const {
         if (banned.count(c->name)) return true;
+        if (!member_identity_on()) return false;
         if (!is_zero(c->token) && banned_tokens.count(c->token)) return true;
         return ban_worthy_ip(c->peer_ip) && banned_ips.count(c->peer_ip) != 0;
     }
     void ban_member(const Member& m) {
         banned.insert(m.name);
+        if (!member_identity_on()) return;
         if (banned_tokens.size() < kMaxBans && !is_zero(m.token)) banned_tokens.insert(m.token);
         const std::array<std::uint8_t, 4> ip = m.conn ? m.conn->peer_ip : m.last_ip;
         if (banned_ips.size() < kMaxBans && ban_worthy_ip(ip)) banned_ips.insert(ip);
@@ -1540,7 +1556,7 @@ struct PartyLink::Impl {
                     lose(c, "frame failed authentication");
                     return;
                 }
-                if (pt.size() > frame_limit_for(pt[0])) {
+                if (pt.size() > (frame_limits_on() ? frame_limit_for(pt[0]) : kMaxFrame)) {
                     lose(c, "frame of type " + std::to_string(pt[0]) + " too long (" + std::to_string(pt.size()) + " bytes)");
                     return;
                 }
@@ -1846,8 +1862,10 @@ struct PartyLink::Impl {
         if (!m)
             for (auto& [slot, mm] : members)
                 if (!c->invader && !mm.invader && mm.name == c->name &&
-                    name_resume_ok(mm.restored, mm.conn != nullptr, mm.conn ? mm.conn->peer_ip : mm.last_ip, c->peer_ip,
-                                   mm.conn && Clock::now() - mm.conn->last_rx > silent)) {
+                    (member_identity_on()
+                         ? name_resume_ok(mm.restored, mm.conn != nullptr, mm.conn ? mm.conn->peer_ip : mm.last_ip,
+                                          c->peer_ip, mm.conn && Clock::now() - mm.conn->last_rx > silent)
+                         : (!mm.conn || (mm.conn->peer_ip == c->peer_ip && Clock::now() - mm.conn->last_rx > silent)))) {
                     m = &mm;
                     break;
                 }
@@ -2785,6 +2803,16 @@ std::uint32_t PartyLink::member_ip(int slot) const {
     if (it == impl_->members.end() || !it->second.conn) return 0;
     std::uint32_t ip = 0;
     std::memcpy(&ip, it->second.conn->peer_ip.data(), 4);
+    return ip;
+}
+
+std::uint32_t PartyLink::member_game_ip(int slot) const {
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    if (!impl_->host) return 0;
+    auto it = impl_->members.find(slot);
+    if (it == impl_->members.end()) return 0;
+    std::uint32_t ip = 0;
+    std::memcpy(&ip, (it->second.conn ? it->second.conn->peer_ip : it->second.last_ip).data(), 4);
     return ip;
 }
 

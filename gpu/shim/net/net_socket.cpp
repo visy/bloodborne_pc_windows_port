@@ -575,7 +575,15 @@ udp::PeerPaths& paths() {
 udp::RelayServer g_relay_server;
 // Which sources reach the game's sockets (party_game_admit.h). Armed by the party runtime.
 udp::GameAdmit& game_admit() {
-    static udp::GameAdmit* a = new udp::GameAdmit;
+    static udp::GameAdmit* a = [] {
+        auto* g = new udp::GameAdmit;
+        const char* v = std::getenv("BB_PARTY_GAME_ADMIT_JUDGE_LOOPBACK");  // test aid
+        if (v && v[0] == '1') {
+            g->set_judge_loopback(true);
+            log("p2p port: game-datagram gate judges loopback too (BB_PARTY_GAME_ADMIT_JUDGE_LOOPBACK, test aid)");
+        }
+        return g;
+    }();
     return *a;
 }
 bool game_admit_on() {

@@ -42,6 +42,16 @@ int main() {
         CHECK(!g.allow(member, t0));
         CHECK(g.refused() == 2);
     }
+    {   // test aid: loopback judged like any address (the smoke games all sit on 127.0.0.1)
+        GameAdmit g;
+        g.set_judge_loopback(true);
+        std::set<std::uint32_t> roster{ip(127, 0, 0, 1)};
+        g.arm([&](std::uint32_t a) { return roster.count(a) != 0; });
+        CHECK(g.allow(ip(127, 0, 0, 1), t0));
+        roster.clear();
+        CHECK(!g.allow(ip(127, 0, 0, 1), t0 + std::chrono::seconds(5)));
+        CHECK(!g.allow(ip(127, 0, 0, 2), t0));
+    }
     {   // host side: the roster's addresses
         GameAdmit g;
         std::set<std::uint32_t> roster{member};

@@ -51,6 +51,13 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         return armed_;
     }
+    // Test aid (env BB_PARTY_GAME_ADMIT_JUDGE_LOOPBACK=1): loopback is judged like any other address, so the smoke
+    // harness, whose games all sit on 127.0.0.1, exercises the party's rule instead of the free pass.
+    void set_judge_loopback(bool on) {
+        std::lock_guard<std::mutex> lk(mu_);
+        judge_loopback_ = on;
+        cache_.clear();
+    }
     // A peer the game itself registered (its address is in the session the game knows).
     void add_known(std::uint32_t addr) {
         std::lock_guard<std::mutex> lk(mu_);
@@ -71,7 +78,7 @@ public:
         {
             std::lock_guard<std::mutex> lk(mu_);
             if (!armed_) return true;
-            if ((addr & 0xff) == 127) return true;  // network order: the first byte
+            if ((addr & 0xff) == 127 && !judge_loopback_) return true;  // network order: the first byte
             if (known_.count(addr)) return true;
             const auto it = cache_.find(addr);
             if (it != cache_.end() && now < it->second.until) {
@@ -125,6 +132,7 @@ private:
     mutable std::mutex mu_;
     std::map<std::uint32_t, Decision> cache_;
     bool armed_ = false;
+    bool judge_loopback_ = false;
     Fn fn_;
     std::set<std::uint32_t> known_;
     std::map<std::uint32_t, std::uint64_t> refusals_;

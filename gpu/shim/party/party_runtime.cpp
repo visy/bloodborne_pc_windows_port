@@ -2106,7 +2106,7 @@ void start_host(LinkConfig cfg) {
             PartyLink* l = runtime_link();
             if (!l) return false;
             for (const RosterEntry& e : l->roster())
-                if (e.slot != kHostSlot && l->member_ip(e.slot) == addr) return true;
+                if (e.slot != kHostSlot && l->member_game_ip(e.slot) == addr) return true;  // a kept (lost) member too
             return false;
         });
     }
