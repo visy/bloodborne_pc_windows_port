@@ -114,6 +114,10 @@ def run(a):
         cmd += ["--ienv", "0:BB_PARTY_SPLIT_TEST=yes"]
     if a.live_fps:
         cmd += ["--env", "BB_LIVE_FPS=1"]
+    for kv in getattr(a, "ini", None) or []:
+        cmd += ["--ini", kv]
+    if getattr(a, "vram", None):
+        cmd += ["--vram", str(a.vram)]
     for e in a.env or []:
         cmd += ["--env", e]
     for i in range(count):
@@ -296,6 +300,8 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--env", action="append")
     ap.add_argument("--route", choices=["baseline", "heavy"], default="baseline")
+    ap.add_argument("--ini", action="append", help="KEY=VALUE for the test bbport.ini (instances.py --ini)")
+    ap.add_argument("--vram", type=int, default=None, help="BB_VRAM_LIMIT_MB per instance (the harness default is 1792)")
     ap.add_argument("--sample-every", type=int, default=30)
     a = ap.parse_args()
     if Path(a.game).resolve() == Path(r"E:\games\bloodborne").resolve():

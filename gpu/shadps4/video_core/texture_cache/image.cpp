@@ -112,7 +112,7 @@ void UniqueImage::Create(const vk::ImageCreateInfo& image_ci) {
                vk::to_string(vk::Result::eErrorOutOfDeviceMemory));
 }
 
-bool UniqueImage::TryCreate(const vk::ImageCreateInfo& image_ci) {
+bool UniqueImage::TryCreate(const vk::ImageCreateInfo& image_ci, bool over_budget_ok) {
     this->image_ci = image_ci;
     ASSERT(!image);
     // bbport: images of BB_VMA_DEDICATED_MB (4) or more get memory of their own, given back to
@@ -141,8 +141,28 @@ bool UniqueImage::TryCreate(const vk::ImageCreateInfo& image_ci) {
     const VkImageCreateInfo image_ci_unsafe = static_cast<VkImageCreateInfo>(image_ci);
     VkImage unsafe_image{};
     VmaAllocationInfo alloc_info{};
-    VkResult result = vmaCreateImage(allocator, &image_ci_unsafe, &alloc_ci, &unsafe_image,
-                                     &allocation, &alloc_info);
+    // bbport BB_VRAM_VMA_BUDGET_MB=N (tests): the first try finds no memory once the allocator's device-local
+    // allocations reach N MiB, as when the driver's budget is full (the card's real budget is never
+    // reached on the test PC), so the full-budget paths below run.
+    static const u64 test_budget = [] {
+        const char* env = std::getenv("BB_VRAM_VMA_BUDGET_MB");
+        return (env && *env ? std::strtoull(env, nullptr, 10) : 0ull) << 20;
+    }();
+    u64 vma_blocks = 0, vma_used = 0;
+    if (test_budget != 0) {
+        Vulkan::VmaDeviceUsage(vma_blocks, vma_used);
+    }
+    VkResult result =
+        test_budget != 0 && vma_used >= test_budget
+            ? VK_ERROR_OUT_OF_DEVICE_MEMORY
+            : vmaCreateImage(allocator, &image_ci_unsafe, &alloc_ci, &unsafe_image, &allocation,
+                             &alloc_info);
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && !over_budget_ok) {
+        // bbport vram083: the budget is full: unused textures go first (TextureCache::InsertImage),
+        // before the driver is left to keep this image in system memory (read over PCIe).
+        allocation = {};
+        return false;
+    }
     if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
         // bbport: VRAM full (6 GB cards, high resolutions). Past the budget the driver keeps the
         // image in system memory, which is slower but no crash (from Supermedo/bloodborne_pc
@@ -266,8 +286,16 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
         allocation_failed = true;
         return;
     }
-    if (!backing->image.TryCreate(image_ci)) {
+    // vram083: on a discrete card the first try stays within the driver's budget; a failure frees
+    // unused textures first (BB_VRAM_RECLAIM=0 off: the driver's system-memory spill at once).
+    static const bool reclaim_first = [] {
+        const char* env = std::getenv("BB_VRAM_RECLAIM");
+        return !(env && env[0] == '0');
+    }();
+    const bool within_budget = reclaim_first && !instance.IsIntegrated();
+    if (!backing->image.TryCreate(image_ci, !within_budget)) {
         allocation_failed = true; // TextureCache::InsertImage frees memory and retries
+        allocation_over_budget = within_budget;
         return;
     }
 
@@ -280,11 +308,12 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
 
 Image::~Image() = default;
 
-bool Image::RetryAllocation() {
-    if (!backing->image.TryCreate(backing->image.image_ci)) {
+bool Image::RetryAllocation(bool over_budget_ok) {
+    if (!backing->image.TryCreate(backing->image.image_ci, over_budget_ok)) {
         return false;
     }
     allocation_failed = false;
+    allocation_over_budget = false;
     return true;
 }
 
