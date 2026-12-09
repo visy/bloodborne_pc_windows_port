@@ -14,6 +14,30 @@ must do about NAT.
 So our own events are reliable and ordered by construction. The open question was whether the
 game's UDP session and our loopback-tuned timers survive real latency, loss and outages.
 
+### Link limits (`party_link.h`)
+
+What the party link accepts from a peer, all of it untrusted. A frame or a peer past these is dropped, the connection
+closed or the slot throttled as the last column says. The host meters each member.
+
+| Limit | Value | Past it |
+|---|---|---|
+| Frame before WELCOME (`kMaxHandshakeFrame`) | 64 KiB | bad frame length, connection closed |
+| Frame after WELCOME (`kMaxFrame`) | 16 MiB | bad frame length, connection closed |
+| Frame by type (`frame_limit_for`, decrypted payload) | PING / PONG / EVENT_ACK 64 B; VITALS 4 KiB; BYE 8 KiB; ROSTER 16 KiB; PARTY_CMD 256 KiB; RPC 4 MiB; EVENT, PROGRESS and unknown types 16 MiB | connection closed |
+| Connections still in the handshake (`kMaxPendingConns`) / per address (`kMaxPendingPerIp`) | 16 / 4 | refused |
+| Queued for a peer that does not read (`kMaxOutBuffer`) | 64 MiB | the peer is dropped |
+| Read from one connection per pass / frames per pass (`kReadBudget`, `kFramesPerPass`) | 256 KiB / 256 | the rest waits for the next pass |
+| Frames waiting for the callback thread (`kMaxCallbackBacklog`) | 64 per connection | the socket is not read (backpressure) |
+| Unacked events per stream (`kMaxUnackedEvents`) | 16384 | the oldest go |
+| Event name (`kMaxEventName`) / roster entries (`kMaxRosterEntries`) | 64 / 8 | event dropped / entries cut |
+| One member's frames (`kMemberFrameRate`, `kMemberFrameBurst`) | 200 per s, burst 2000 | dropped; an RPC gets an error reply |
+| One member's bytes (`kMemberByteRate`, `kMemberByteBurst`) | 4 MiB per s, burst 48 MiB | dropped |
+| Drops in a row before the connection closes (`kFloodDisconnect`) | 20000 | closed (the slot is kept) |
+| Wrong password proofs (`kAuthFailFree` ... `kAuthTrackedAddrs`) | 5 free per 60 s per address, then 30 s doubling to 15 min; 30 free for all addresses together; 4096 addresses tracked | HELLO refused (REJECT Auth) |
+
+Game datagrams and the relay have their own caps in `net_socket.cpp` (`kMaxInbox` 1024 datagrams per game socket,
+`kMaxHeard` 4096 sources).
+
 ## 2. Simulator (`BB_NET_SIM`, `gpu/shim/net/netsim.h`)
 
 `BB_NET_SIM="lat=80,jit=20,loss=2,dup=0.5,reorder=1,seed=7"` (or a preset `lan`, `wifi`, `dsl`,

@@ -69,6 +69,10 @@ inline int LocalMaxCap() {
 // refused (connection dropped) past these, and the host meters each member.
 constexpr std::uint32_t kMaxFrame = 16u << 20;          // any frame after WELCOME
 constexpr std::uint32_t kMaxHandshakeFrame = 64u << 10;  // HELLO / CHALLENGE / AUTH / REJECT
+/// The most an authenticated frame of this type may carry (its decrypted payload, type byte included). Most types are
+/// small (a ping is 9 bytes); only EVENT and PROGRESS (snapshots, flag groups) and unknown future types keep kMaxFrame.
+/// A frame over it is a misbehaving peer: the connection is dropped like any bad frame length.
+std::uint32_t frame_limit_for(std::uint8_t type);
 constexpr std::size_t kMaxPendingConns = 16;   // host: connections still in the handshake
 constexpr std::size_t kMaxPendingPerIp = 4;    // ... from one address
 constexpr std::size_t kMaxOutBuffer = 64u << 20;  // queued for a peer that does not read: dropped
