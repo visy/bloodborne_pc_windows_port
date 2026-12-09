@@ -2394,7 +2394,7 @@ def phase_gxe(only):
         host += ["host_kill=%s:hp%d@3%s" % (GXE_BOSS, pct, m)] + attack * 2
     host += attack * 60
     env = ["BB_PARTY_TEST_START_LAMP=" + GXE_LAMP, "BB_PARTY_DIRECTOR_TEST_SOLO=1", "BB_PARTY_TARGET_ANIM=1", "BB_BOSS_LOG=1",
-           "BB_PARTY_TEST_COND_TIMEOUT=60", "BB_FRAME_STATS=1"]
+           "BB_PARTY_TEST_COND_TIMEOUT=60", "BB_FRAME_STATS=1", "BB_FRAME_RATE_LOG=5"]
     if os.environ.get("GXE_ENV"):
         env += [e for e in os.environ["GXE_ENV"].split(";") if e]
     return dict(
@@ -2435,6 +2435,23 @@ def check_gxe(v, L):
                "%d changes, %d attacks: %s" % (len(ids), len(atk), [x for _t, x in ids[:14]]))
         w = _gxe_anims(L, t0, t1)
         v.step("gxe info: her animation changes inside the 65 s window", True, "%d changes, %d attacks" % (len(w), len([x for _t, x in w if 3000 <= x < 4000])))
+    # bossfx083 (#39): above 30 FPS the Live clock steps the effects in whole 1/60 s (BB_SFX_QUANT=0 off), at the game's own pace:
+    # the effects' time per real second is the game's time per real second (a 30 FPS run has no Live clock: no line, no check)
+    live = L.find(0, r"Live clock: hook installed")
+    if live:
+        sfx_off = "BB_SFX_QUANT=0" in os.environ.get("GXE_ENV", "")
+        q = L.find(0, r"Live clock: effects step in whole 1/60 s")
+        v.step("gxe Live clock: effects step in whole 1/60 s%s" % (" (info: BB_SFX_QUANT=0)" if sfx_off else ""), bool(q) != sfx_off,
+               q[1][:120] if q else "no quantised effects line")
+        ratios = []
+        for _t, line in L.all(0, r"Frame rate: .* game time [\d.]+ s per real s.*effects time [\d.]+ s per real s"):
+            m = re.search(r"game time ([\d.]+) s per real s.*effects time ([\d.]+) s per real s", line)
+            if m and float(m.group(1)) > 0.5 and float(m.group(2)) > 0:
+                ratios.append(float(m.group(2)) / float(m.group(1)))
+        ratios.sort()
+        med = ratios[len(ratios) // 2] if ratios else 0.0
+        v.step("gxe effects run at the game's pace (median effects time / game time 0.95..1.05)", 0.95 <= med <= 1.05 or sfx_off,
+               "%d windows, median %.3f" % (len(ratios), med))
     bad = L.all(0, GXE_DEVICE_RX)
     v.step("gxe no device lost / out of memory / GX assert%s" % (" (info: patch off, one is expected)" if off else ""),
            (not bad) or off, "none" if not bad else "+%.1f s: %s (%d in all)" % (bad[0][0], bad[0][1][:140], len(bad)))

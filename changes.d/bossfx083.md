@@ -1,0 +1,3 @@
+### Fixed
+
+- **Ebrietas's water and rock effects went erratic at high frame rates** (#39) the Live FPS clock (the default since 0.8.0) handed the game's effects the frame's own length as their step, while the effects are tuned for whole 1/60 s steps (bbhost 6f735f4 found the same: Ebrietas's effects and her endless rock spawns above 60 FPS); only the older frame-rate-hooks mode had the fix, so uncapped or at 90 FPS the splashes and debris went wild after a minute or so of the fight. The effects now step in whole 1/60 s in the Live clock too, with the remainder carried to the next frame. `BB_SFX_QUANT=0` restores the 0.8.2 behaviour.
