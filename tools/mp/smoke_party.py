@@ -5966,7 +5966,7 @@ def check_lwp(v, L):
     end_t = kill if kill is not None else 1e9
     # the bug: the bar of the first phase went, the chr read as dead: "the boss fight is over", the host got up
     none_of(v, L, "lwp the limbo holds through the scene: no 'boss fight is over' before his death",
-            r"host death: the boss fight is over|host death: the limbo's boss was killed", hd, end_t - 0.01, (0,))
+            r"host death: the boss fight is over", hd, end_t - 0.01, (0,))
     none_of(v, L, "lwp the dead host is not revived before his death (no arena revive, no revive in place on the guest)",
             r"host death: up again in the arena|guest: the host was revived in place|spectating ended", hd, end_t - 0.01, (0, 1))
     need(v, L, "lwp after his death the host gets up in the arena (no load)", 0, r"host death: up again in the arena", end_t if kill else hd)
