@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "party_link.h"
 #include "party_options.h"
+#include "party_cheat_watch.h"
 #include "party_nat.h"
 
 #include "party_crypto.h"
@@ -773,6 +774,11 @@ void apply_link_env(LinkConfig& cfg) {
     }
 }
 
+static bool cheat_watch_on() {
+    const char* v = std::getenv("BB_PARTY_CHEAT_WATCH");
+    return !(v && v[0] == '0');
+}
+
 struct PartyLink::Impl {
     enum class Phase { Connecting, WaitHello, WaitAuth, WaitChallenge, WaitWelcome, Open };
 
@@ -854,6 +860,7 @@ struct PartyLink::Impl {
         MemberVitals vitals;    // party HUD: the member's last VITALS (has_vitals)
         bool has_vitals = false;
         Clock::time_point vitals_at{};
+        std::set<std::string> cheat_said;  // cheat watch (log only): the kinds already reported for this member
     };
 
     struct Pending {
@@ -1752,6 +1759,9 @@ struct PartyLink::Impl {
             read_vitals_extras(r, &e, 1);
             e.slot = m.slot;
             if (!sanitize_vitals(e)) break;
+            if (cheat_watch_on())  // report only: the host's log names what no unmodified game shows; nobody is refused
+                for (const CheatFinding& f : JudgeVitals(e, &m.cheat_said))
+                    log("party link: cheat watch (" + std::string(SuspicionName(f.level)) + ") " + m.name + ": " + f.text);
             m.vitals = e;
             m.has_vitals = true;
             m.vitals_at = Clock::now();

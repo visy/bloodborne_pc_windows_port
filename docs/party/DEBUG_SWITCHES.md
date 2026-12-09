@@ -502,3 +502,4 @@ it only to find which import a hang or crash is in. `src/probe.c`.
 | `BB_IVR_REJOIN` | Harness only: seconds after which the second invader of smoke phase `ivr` dials again (default 111) | 111 | `tools/mp/smoke_party.py` |
 | `BB_IVR_SIM` | Harness only: a `BB_NET_SIM` preset (e.g. `dsl`) applied to all three games of smoke phase `ivr` | unset | `tools/mp/smoke_party.py` |
 | `BB_SMOKE_IENV` | Harness only: extra per-instance environment for every smoke phase, `"1:KEY=V;0:K2=V2"` (mixed old / new peer runs) | unset | `tools/mp/smoke_party.py` |
+| `BB_PARTY_CHEAT_WATCH` | `0`: the host stops logging "cheat watch" lines (a member's level, max HP or max stamina past what the game gives). Report only, it never kicks or refuses | on | `gpu/shim/party/party_link.cpp`, `party_cheat_watch.h` |
