@@ -65,6 +65,52 @@ class ReportUploadTest(unittest.TestCase):
         self.assertEqual(raised.exception.code, 429)
         self.assertEqual(len(self.stored()), report_receiver.PER_HOUR)
 
+    def test_untrusted_zip_shapes_are_refused(self):
+        def zipped(name, data=b"x"):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as z:
+                z.writestr(name, data)
+            return buffer.getvalue()
+        self.assertIsNone(report_receiver.zip_problem(zipped("logs/run.log")))
+        for name in ("../evil.txt", "/abs.txt", "a/../../evil.txt", "C:/evil.txt"):
+            self.assertEqual(report_receiver.zip_problem(zipped(name)), "unsafe name", name)
+        self.assertEqual(report_receiver.zip_problem(b"PK\x03\x04 truncated"), "not a zip")
+        bad = self.root / "unsafe.zip"
+        bad.write_bytes(zipped("../evil.txt"))
+        with self.assertRaises(urllib.error.HTTPError) as raised:
+            report_upload.upload(self.url, bad)
+        self.assertEqual(raised.exception.code, 400)
+        self.assertEqual(self.stored(), [])
+
+    def test_forwarded_for_only_from_a_trusted_proxy(self):
+        of = report_receiver.sender_of
+        self.assertEqual(of("127.0.0.1", "203.0.113.5", set()), "127.0.0.1")  # not configured: ignored
+        self.assertEqual(of("198.51.100.9", "203.0.113.5", {"127.0.0.1"}), "198.51.100.9")  # not from a proxy
+        self.assertEqual(of("127.0.0.1", "203.0.113.5", {"127.0.0.1"}), "203.0.113.5")
+        self.assertEqual(of("127.0.0.1", "1.2.3.4, 203.0.113.5", {"127.0.0.1"}), "203.0.113.5")  # the proxy's own entry
+        self.assertEqual(of("127.0.0.1", "203.0.113.5, 127.0.0.1", {"127.0.0.1"}), "203.0.113.5")
+        self.assertEqual(of("127.0.0.1", "not an address", {"127.0.0.1"}), "127.0.0.1")
+        self.assertEqual(of("127.0.0.1", "", {"127.0.0.1"}), "127.0.0.1")
+
+    def test_per_sender_limit_follows_the_forwarded_address(self):
+        proxied = report_receiver.make_server(self.root / "p", port=0, trusted_proxies=["127.0.0.1"])
+        threading.Thread(target=proxied.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{proxied.server_address[1]}/"
+        try:
+            def post(addr):
+                request = urllib.request.Request(url, data=self.zip.read_bytes(), method="POST",
+                                                 headers={"X-Forwarded-For": addr})
+                return urllib.request.urlopen(request, timeout=10).status
+            for _ in range(report_receiver.PER_HOUR):
+                self.assertEqual(post("203.0.113.5"), 200)
+            with self.assertRaises(urllib.error.HTTPError) as raised:
+                post("203.0.113.5")
+            self.assertEqual(raised.exception.code, 429)
+            self.assertEqual(post("203.0.113.6"), 200)  # another sender behind the same proxy is not limited
+        finally:
+            proxied.shutdown()
+            proxied.server_close()
+
     def test_full_and_get(self):
         small = report_receiver.make_server(self.root / "small", port=0, max_total=10)
         threading.Thread(target=small.serve_forever, daemon=True).start()

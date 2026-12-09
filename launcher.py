@@ -3492,6 +3492,7 @@ class BloodborneLauncher(tk.Tk):
         self.log_fh = None
         self.hidden_count = 0
         self.log_queue = queue.Queue()
+        self.report_queue = queue.Queue()  # (bundle, url) from the bundle thread: the question is asked on the UI thread
         self.settings = self.load_settings()
         try:  # the game settings of an older launcher_settings.json move to bbport.ini once
             migrate_ini_rev(bbport_ini_path())  # bbport.ini's one-time changes (rot off, 0.7.2)
@@ -6981,6 +6982,11 @@ class BloodborneLauncher(tk.Tk):
         self.insert_lines([message])
 
     def poll_queue(self):
+        try:
+            while True:
+                self.ask_report(*self.report_queue.get_nowait())
+        except queue.Empty:
+            pass
         lines, finished = [], None
         try:
             for _ in range(500):
@@ -7751,37 +7757,41 @@ class BloodborneLauncher(tk.Tk):
                                                    version=PORT_VERSION)
                 self.log_queue.put(f"[SUPPORT] Support bundle saved: {target} ({len(names)} files). Send this "
                                    f"zip with your bug report; passwords, party codes and addresses are removed.")
-                self.after_report(target, settings.get("report_upload_url", ""))
+                self.report_queue.put((target, settings.get("report_upload_url", "")))  # asked on the UI thread
             except Exception as ex:
                 self.log_queue.put(f"[SUPPORT] Support bundle failed: {ex}")
         threading.Thread(target=run, daemon=True).start()
 
-    def after_report(self, target, url):
-        """Opt-in upload (scripts/report_upload.py): only with an address in the settings, and only after a yes."""
+    def ask_report(self, target, url):
+        """Opt-in upload (scripts/report_upload.py): only with an address in the settings, and only after a yes.
+        Runs on the UI thread (poll_queue)."""
         url = (url or "").strip()
         if not url:
             return
+        try:
+            scripts_dir = str(APP_DIR / "scripts")
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            import report_upload
+            report_upload.check_url(url)
+        except (ImportError, ValueError) as ex:
+            self.log(f"[SUPPORT] Not sending the report: {ex}")
+            return
+        if not messagebox.askyesno("Send the report?",
+                                   f"Send this support bundle to\n{url}\n\n{target}\n\nIt holds your logs and "
+                                   "settings. Passwords, party codes, IP addresses and your Windows user name are removed, "
+                                   "but the logs still hold the names of the players in your parties and the character "
+                                   "names, and info.txt holds your hardware and Windows version (GPU, driver, memory). "
+                                   "Saves and game files are never in it. Only send it to someone you trust with that."):
+            return
 
-        def ask():
+        def send():
             try:
-                import report_upload
-                report_upload.check_url(url)
-            except (ImportError, ValueError) as ex:
-                self.log(f"[SUPPORT] Not sending the report: {ex}")
-                return
-            if not messagebox.askyesno("Send the report?",
-                                       f"Send this support bundle to\n{url}\n\n{target}\n\nIt holds logs and "
-                                       "settings with passwords, party codes and addresses removed."):
-                return
-
-            def send():
-                try:
-                    name = report_upload.upload(url, target)
-                    self.log_queue.put(f"[SUPPORT] Report sent: {name}")
-                except (OSError, ValueError) as ex:
-                    self.log_queue.put(f"[SUPPORT] Report not sent: {ex}")
-            threading.Thread(target=send, daemon=True).start()
-        self.after(0, ask)
+                name = report_upload.upload(url, target)
+                self.log_queue.put(f"[SUPPORT] Report sent: {name}")
+            except (OSError, ValueError) as ex:
+                self.log_queue.put(f"[SUPPORT] Report not sent: {ex}")
+        threading.Thread(target=send, daemon=True).start()
 
     def close_log_file(self):
         if self.log_fh:
