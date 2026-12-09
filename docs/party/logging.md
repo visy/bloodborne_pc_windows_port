@@ -116,3 +116,9 @@ IPv6 addresses become `<ip-N>` / `<lan-ip-N>` / `<ip6-N>` (the same address keep
 every file; loopback and 0.0.0.0 stay); `C:\Users\<name>` becomes `C:\Users\<user>`; e-mail
 addresses. Never included: saves (`user\`), `eboot.bin` and game files, shader / pipeline caches.
 Logs over 40 MB keep their last 40 MB.
+
+## Sending a report (opt-in)
+
+There is no default address and nothing is sent on its own. Put `"report_upload_url": "https://..."` in
+`launcher_settings.json`; after a support bundle is written the launcher asks "Send the report?" each time. Only https
+(or this machine). `scripts/report_receiver.py` is a small receiver to run behind an https web server.
