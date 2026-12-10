@@ -319,6 +319,70 @@ static void attach_virtual_pad(void) {
     const SDL_JoystickID id=SDL_AttachVirtualJoystick(&desc);
     printf("Runtime: virtual gamepad %04x:%04x (BB_VIRTUAL_PAD): %s\n",vid,pid,id ? "attached" : SDL_GetError());
 }
+/* Follow the gamepad that gets input (BB_PAD_FOLLOW=0 off; also off while BB_GAMEPAD names one: that is the player's
+ * choice). A PC can list a gamepad nobody holds (a virtual "Xbox 360 Controller" left by DS4Windows, ViGEm or Steam)
+ * before the real one, and the game then read no input at all. Every listed gamepad is kept open next to the read one
+ * (`gamepad`); the game reads the first until another gets a button press or a stick or trigger pushed out (an
+ * edge: a device that always reports the same held state never takes over), then follows that one. The read one
+ * stays when both got input at once (devices that mirror each other would trade places on every press).
+ * Ported from Supermedo/bloodborne_pc ec6f5b3c (src/runtime_pad.c, GPL-2.0-or-later), modified: it works with
+ * BB_GAMEPAD, the connect line and the button prompts (prompt_log_pad, prompt_note) of this port. */
+#define PAD_SLOTS 8
+typedef struct { SDL_Gamepad *pad; SDL_JoystickID id; uint64_t held; uint32_t pushed; } PadSlot;
+static PadSlot pad_slots[PAD_SLOTS];
+static int pad_slot_count, pad_follow=-1;
+static uint64_t pad_scan_us;
+/* The buttons held and the axes pushed out (hysteresis: out over 20000, back in under 8000). */
+static uint64_t pad_state(SDL_Gamepad *p, uint32_t was_pushed, uint32_t *pushed) {
+    uint64_t held=0;
+    for (int b=0; b<SDL_GAMEPAD_BUTTON_COUNT && b<64; ++b)
+        if (SDL_GetGamepadButton(p,(SDL_GamepadButton)b)) held|=1ull<<b;
+    uint32_t out=0;
+    for (int a=0; a<SDL_GAMEPAD_AXIS_COUNT && a<32; ++a) {
+        int v=SDL_GetGamepadAxis(p,(SDL_GamepadAxis)a);
+        if (v<0) v=-v;
+        if (v>20000 || (v>8000 && ((was_pushed>>a)&1u))) out|=1u<<a;
+    }
+    *pushed=out;
+    return held;
+}
+/* Closes the gamepads that are gone and opens the new ones (called under lock). */
+static void pad_scan(void) {
+    for (int i=0; i<pad_slot_count;) {
+        if (SDL_GamepadConnected(pad_slots[i].pad)) { ++i; continue; }
+        SDL_CloseGamepad(pad_slots[i].pad);
+        pad_slots[i]=pad_slots[--pad_slot_count];
+    }
+    int count=0;
+    SDL_JoystickID *ids=SDL_GetGamepads(&count);
+    for (int k=0; ids && k<count && pad_slot_count<PAD_SLOTS; ++k) {
+        int known=0;
+        for (int i=0; i<pad_slot_count && !known; ++i) known=pad_slots[i].id==ids[k];
+        if (known) continue;
+        SDL_Gamepad *p=SDL_OpenGamepad(ids[k]);
+        if (!p) continue;
+        PadSlot *s=&pad_slots[pad_slot_count++];
+        s->pad=p; s->id=ids[k];
+        s->held=pad_state(p,0,&s->pushed); /* held at connection: not a press */
+    }
+    SDL_free(ids);
+}
+/* The gamepad with a new press, when the read one has none (NULL: stay). */
+static SDL_Gamepad *pad_with_input(void) {
+    SDL_Gamepad *next=NULL;
+    int current_pressed=0;
+    for (int i=0; i<pad_slot_count; ++i) {
+        PadSlot *s=&pad_slots[i];
+        uint32_t pushed;
+        const uint64_t held=pad_state(s->pad,s->pushed,&pushed);
+        const int pressed=(held & ~s->held) || (pushed & ~s->pushed);
+        s->held=held; s->pushed=pushed;
+        if (!pressed) continue;
+        if (s->pad==gamepad) current_pressed=1;
+        else if (!next) next=s->pad;
+    }
+    return next && !current_pressed ? next : NULL;
+}
 static SDL_Gamepad *current_gamepad(void) {
     static int on_preferred; static uint64_t last_scan;
     if (!sdl_ready) sdl_ready = SDL_WasInit(SDL_INIT_GAMEPAD) ? 1 : SDL_InitSubSystem(SDL_INIT_GAMEPAD) ? 1 : -1;
@@ -327,6 +391,8 @@ static SDL_Gamepad *current_gamepad(void) {
     if (gamepad && !SDL_GamepadConnected(gamepad)) { SDL_CloseGamepad(gamepad); gamepad=NULL; }
     const char *want=preferred_gamepad();
     const uint64_t now=now_us();
+    if (pad_follow<0) { const char *e=getenv("BB_PAD_FOLLOW"); pad_follow=!(e && e[0]=='0'); }
+    const int follow=pad_follow && !want;
     if (!gamepad || (want && !on_preferred && now-last_scan>1000000)) {
         last_scan=now;
         int count=0, pick=-1;
@@ -344,6 +410,22 @@ static SDL_Gamepad *current_gamepad(void) {
             }
         }
         SDL_free(ids);
+    }
+    if (!follow) return gamepad;
+    if (!pad_scan_us || now-pad_scan_us>500000) { pad_scan_us=now; pad_scan(); }
+    if (gamepad && pad_slot_count>1) {
+        SDL_Gamepad *next=pad_with_input();
+        if (next) {
+            SDL_Gamepad *took=SDL_OpenGamepad(SDL_GetGamepadID(next)); /* its own reference, as the first pick */
+            if (took) {
+                printf("Runtime: gamepad switched to %s (it has input; BB_PAD_FOLLOW=0 keeps the first)\n",SDL_GetGamepadName(took));
+                SDL_CloseGamepad(gamepad);
+                gamepad=took;
+                cal_reset();
+                ++connected_count;
+                prompt_log_pad(gamepad," (it has input)");
+            }
+        }
     }
     return gamepad;
 }

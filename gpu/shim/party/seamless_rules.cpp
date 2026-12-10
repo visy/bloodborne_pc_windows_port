@@ -652,6 +652,10 @@ std::atomic<bool> g_boss_bar{false};
 // The bar slots (2003[11] third argument, 0 the bottom bar) shown since the bar came up: the party
 // HUD keeps clear of every stacked bar (Shadows of Yharnam: three).
 std::atomic<u32> g_boss_bar_slots{0};
+// When (steady-clock seconds) the boss bar was last hidden by an EMEVD 2003[11] "off" (a phase change: Ludwig's
+// second-phase scene hides the first bar, the second shows seconds later), -1e9 when its last change was anything
+// else (a defeat 2003[12/15/53], a load) or it has not been up. NW-6755437.
+std::atomic<double> g_bar_hidden_at{-1e9};
 // The last text banner (2007[2], e.g. PREY SLAUGHTERED) or boss defeat (2003[12/15/53]) this game
 // ran, steady-clock seconds: an item notice opened under the banner had no OK row (live pard3 O1).
 std::atomic<double> g_banner_at{-1e9};
@@ -716,6 +720,7 @@ BB_COOP_SYSV u8 EmevdDispatch(u64 self, u64 event, float dt) {
         }
     }
     if (instr && !skip && bank == 2003 && (id == 12 || id == 15 || id == 53) && g_boss_bar.exchange(false)) {
+        g_bar_hidden_at.store(-1e9, std::memory_order_relaxed);
         g_boss_bar_slots.store(0, std::memory_order_relaxed);
         Log("boss health bar: off (a boss defeat, event %d 2003[%d])", event_id, id);
     }
@@ -739,6 +744,7 @@ BB_COOP_SYSV u8 EmevdDispatch(u64 self, u64 event, float dt) {
                 Log("boss health bar %s (event %d, entity %d, slot %d)", on ? "shown: a boss fight" : "hidden",
                     event_id, n >= 8 ? *reinterpret_cast<const i32*>(args + 4) : -1, slot);
                 if (!on) g_boss_bar_slots.store(0, std::memory_order_relaxed);
+                g_bar_hidden_at.store(on ? -1e9 : SteadyNow(), std::memory_order_relaxed);
             }
         }
     }
@@ -949,7 +955,12 @@ int BossBarRows() {
 
 void BossBarReset() {
     g_boss_bar_slots.store(0, std::memory_order_relaxed);
+    g_bar_hidden_at.store(-1e9, std::memory_order_relaxed);
     if (g_boss_bar.exchange(false)) Log("boss health bar: reset (a load)");
+}
+
+double BossBarHiddenAgeSeconds() {
+    return SteadyNow() - g_bar_hidden_at.load(std::memory_order_relaxed);
 }
 
 bool EnsureEmevdFilter() {

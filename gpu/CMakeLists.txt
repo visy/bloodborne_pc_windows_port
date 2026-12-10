@@ -467,6 +467,10 @@ target_compile_options(camera-motion-test PRIVATE -fPIC)
 target_link_libraries(camera-motion-test PRIVATE bbgpu)
 add_dependencies(camera-motion-test host_shaders)
 
+# SharedMemoryBarrierPass: size-1 workgroup dimensions are not divergent (shadPS4 08225c2b3). No GPU.
+add_executable(lds-barrier-test EXCLUDE_FROM_ALL ../tests/test_lds_barrier.cpp ../tests/test_gpu_runtime_stubs.cpp)
+target_include_directories(lds-barrier-test PRIVATE shim shadps4 third_party/gcn/include)
+target_link_libraries(lds-barrier-test PRIVATE bbgpu)
 add_executable(translation-memory-test EXCLUDE_FROM_ALL ../tests/test_translation_memory.cpp
     ../tests/test_gpu_runtime_stubs.cpp)
 target_include_directories(translation-memory-test PRIVATE shim shadps4 third_party/gcn/include)
@@ -488,8 +492,9 @@ foreach(vulkan_test scene-resolution-test taa-shader-test camera-motion-test tra
 endforeach()
 if (WIN32)
     target_compile_definitions(motion-shader-test PRIVATE VK_USE_PLATFORM_WIN32_KHR)
+    target_compile_definitions(lds-barrier-test PRIVATE VK_USE_PLATFORM_WIN32_KHR)
     # bbgpu's Windows dependencies (as bbport links them): NtSetInformationFile (io_file.cpp) etc.
-    foreach(vulkan_test motion-shader-test scene-resolution-test taa-shader-test camera-motion-test
+    foreach(vulkan_test motion-shader-test lds-barrier-test scene-resolution-test taa-shader-test camera-motion-test
             translation-memory-test)
         target_link_libraries(${vulkan_test} PRIVATE ws2_32 iphlpapi synchronization dbghelp ntdll winmm)
     endforeach()
@@ -934,6 +939,16 @@ add_executable(frame-rate-test EXCLUDE_FROM_ALL ../tests/test_frame_rate.cpp)
 target_compile_options(frame-rate-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(frame-rate-test PRIVATE shim)
 set_target_properties(frame-rate-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+# Play time above 30 FPS (shim/bbport_play_time_rules.h): the carried parts of a millisecond. ninja -C out/gpu play-time-test
+add_executable(play-time-test EXCLUDE_FROM_ALL ../tests/test_play_time.cpp)
+target_compile_options(play-time-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(play-time-test PRIVATE shim)
+set_target_properties(play-time-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+# Failed GPU queue submits (shim/bbport_submit_result.h). ninja -C out/gpu submit-result-test
+add_executable(submit-result-test EXCLUDE_FROM_ALL ../tests/test_submit_result.cpp)
+target_compile_options(submit-result-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(submit-result-test PRIVATE shim)
+set_target_properties(submit-result-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
 # NpSignaling alive check (shim/net/np_sig_alive.h): dead connections are not announced up. ninja -C out/gpu np-sig-alive-test
 add_executable(np-sig-alive-test EXCLUDE_FROM_ALL ../tests/test_np_sig_alive.cpp)
 target_compile_options(np-sig-alive-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
@@ -1154,6 +1169,13 @@ add_executable(auto-hud-test EXCLUDE_FROM_ALL ../tests/test_auto_hud.cpp)
 target_compile_options(auto-hud-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(auto-hud-test PRIVATE shim)
 set_target_properties(auto-hud-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+
+# Absolution rules (shim/party/absolution_rules.h, header only): the record, the forgiving, the Dream trigger.
+# cmake --build out/gpu --target absolution-test
+add_executable(absolution-test EXCLUDE_FROM_ALL ../tests/test_absolution.cpp)
+target_compile_options(absolution-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(absolution-test PRIVATE shim)
+set_target_properties(absolution-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
 # 0.8.1 seamless join rules (shim/party/seam_rules.h, header only): the settled drop, the parallel follow's refusals.
 # ninja -C out/gpu seam-rules-test
 add_executable(seam-rules-test EXCLUDE_FROM_ALL ../tests/test_seam_rules.cpp)

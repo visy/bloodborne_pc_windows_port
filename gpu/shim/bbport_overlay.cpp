@@ -2028,7 +2028,7 @@ void PartyTab() {
              "Метка на карте (ПКМ, R3 или P) видна на картах всех спутников, и их метки на вашей. Нужна "
              "карта игры."),
            on);
-    Toggle("party_cheat_watch", T("Log suspicious party vitals (host)", "Журнал подозрительных показателей (хост)"),
+    Toggle("party_cheat_watch", T("Log odd vitals (host)", "Журнал аномалий (хост)"),
            s.party_cheat_watch,
            T("Host: the log notes a member whose level, max HP or max stamina no unmodified game shows. Report only, "
              "nobody is refused or kicked. Takes effect when you start hosting.",

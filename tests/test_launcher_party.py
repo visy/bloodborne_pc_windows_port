@@ -695,6 +695,17 @@ class GlyphListSetting(unittest.TestCase):
         self.assertEqual(self.L.party_rules_ini({}, "")["party_title_room_hold"], "1")
         self.assertEqual(self.L.party_rules_ini({"party_title_room_hold": False}, "")["party_title_room_hold"], "0")
 
+    def test_absolution_switch_default_off_and_ini(self):
+        """0.8.3 (absol083): Absolution: bbport.ini absolution, off by default, a My Party row, no launch variable."""
+        switches = {key: (env, default) for key, env, default in self.L.PARTY_INI_SWITCHES}
+        self.assertEqual(switches["absolution"], ("BB_ABSOLUTION", False))
+        env = self.L.party_env({"party_mode": "join", "party_name": "A", "party_code": "x"})
+        self.assertIsNone(env["BB_ABSOLUTION"])
+        self.assertEqual(self.L.party_rules_ini({}, "")["absolution"], "0")
+        self.assertEqual(self.L.party_rules_ini({"absolution": True}, "")["absolution"], "1")
+        src = Path(self.L.__file__).read_text(encoding="utf-8")
+        self.assertIn('("check", "absolution", "Absolution (calm NPCs you hit)",', src)
+
 
 if __name__ == "__main__":
     unittest.main()

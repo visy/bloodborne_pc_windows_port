@@ -203,6 +203,8 @@ PARTY_INI_SWITCHES = [
     ("chalice_glyphdb", "BB_CHALICE_GLYPHDB", False),
     # 0.7.9 (gdrf079): the host's empty room stays open for a restarted guest's title join (the host's own, ON: a bug fix)
     ("party_title_room_hold", "BB_PARTY_TITLE_ROOM_HOLD", True),
+    # 0.8.3 (absol083): Absolution: NPCs turned hostile by the player's hits calm down at a Dream waking (solo and party, OFF)
+    ("absolution", "BB_ABSOLUTION", False),
 ]
 # Party checkboxes that are one bbport.ini key each, outside PARTY_INI_SWITCHES (read again with the
 # other game settings; written one key at a time): (key, the game's default).
@@ -627,6 +629,15 @@ MY_PARTY_TAB = [
          "room about 5 s after the guest left, before the guest has joined. With this on the room stays open while "
          "the rejoin is served. Your own setting. Default: on (bbport.ini party_title_room_hold; in the game: "
          "System > Party Settings > My party: Your save)."),
+        ("check", "absolution", "Absolution (calm NPCs you hit)",
+         "Bloodborne has no way to calm a friendly NPC you hit by accident. With this on, an NPC that turned hostile "
+         "because you hit it goes back to exactly the quest step it was at when you next wake in the Hunter's Dream "
+         "(return there from any lamp); it is friendly and talks again on your next visit. Free, no item needed. "
+         "It never revives a dead NPC and never undoes a story turn (an NPC the story made hostile stays hostile). "
+         "Works in single player too. In a party each player's own world is forgiven by its own setting; a host's "
+         "forgiving reaches the guests' saves that follow the host's NPC quests. Only NPCs that turned hostile on "
+         "0.8.3 or later can be forgiven (the game forgets the earlier quest step; bbport now remembers it). "
+         "Your own setting. Default: off (bbport.ini absolution; in the game: System > Party Settings > My party: Your save)."),
     ]),
     (1, 1, "Your items", [
         ("check", "party_items", "Share the host's item rewards",

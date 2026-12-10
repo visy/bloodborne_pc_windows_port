@@ -15,6 +15,7 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/texture_cache/blit_helper.h"
 #include "video_core/texture_cache/image.h"
+#include "video_core/texture_cache/reclaim_rounds.h"
 
 #include <vk_mem_alloc.h>
 
@@ -106,13 +107,101 @@ void UniqueImage::Destroy() {
     }
 }
 
+namespace {
+// bbport: installed by the texture cache (SetImageOomHandler).
+ImageOomHandler g_image_oom_handler = nullptr;
+void* g_image_oom_userdata = nullptr;
+} // namespace
+
+void SetImageOomHandler(ImageOomHandler handler, void* userdata) {
+    g_image_oom_userdata = userdata;
+    g_image_oom_handler = handler;
+}
+
+bool ImageOomRetryEnabled() {
+    static const bool on = [] {
+        const char* env = std::getenv("BB_IMAGE_OOM_RETRY");
+        return !(env && env[0] == '0');
+    }();
+    return on;
+}
+
 void UniqueImage::Create(const vk::ImageCreateInfo& image_ci) {
-    const bool created = TryCreate(image_ci);
-    ASSERT_MSG(created, "Failed allocating image with error {}",
+    // BB_IMAGE_CREATE_FAIL_EVERY=N (tests): every Nth image made here finds no memory the first
+    // time, as on a full 4 GB card, so the reclaim below runs on any GPU.
+    static const u32 fail_every = [] {
+        const char* env = std::getenv("BB_IMAGE_CREATE_FAIL_EVERY");
+        return env ? u32(std::strtoul(env, nullptr, 10)) : 0u;
+    }();
+    static std::atomic<u32> num_created{0};
+    const bool forced = fail_every != 0 &&
+                        (num_created.fetch_add(1, std::memory_order_relaxed) + 1) % fail_every == 0;
+    if (!forced && TryCreate(image_ci)) {
+        return;
+    }
+    // bbport: out of device memory past the driver's budget (a map change on a 4 GB card, an
+    // upscaler target after a resolution change). Not the end of the game yet: unused textures
+    // are released, round by round, and the image is tried again; host-visible memory is the
+    // last resort. Ported by intent from Mrsuss60 32892b5a.
+    vk::DeviceSize memory_size = 0;
+    if (device) {
+        const vk::DeviceImageMemoryRequirements query{.pCreateInfo = &image_ci};
+        memory_size = device.getImageMemoryRequirements(query).memoryRequirements.size;
+    }
+    if (ImageOomRetryEnabled()) {
+        u64 freed = 0;
+        bool created = false;
+        if (g_image_oom_handler != nullptr) {
+            created = ReclaimAndRetry(
+                u64(memory_size) * 2,
+                [&](u64 want) { return g_image_oom_handler(g_image_oom_userdata, want); },
+                [&] { return TryCreate(image_ci); }, freed);
+        }
+        const bool host = !created && TryCreateHostVisible(image_ci);
+        std::printf("GPU: video memory full: %llu MiB of unused textures freed for a %ux%u image%s\n",
+                    (unsigned long long)(freed >> 20), image_ci.extent.width, image_ci.extent.height,
+                    created ? "" : host ? " (made in host-visible memory)" : ", not enough");
+        std::fflush(stdout);
+        if (created || host) {
+            return;
+        }
+    }
+    ASSERT_MSG(false, "Failed allocating image {}x{}x{} {} ({} bytes): {}", image_ci.extent.width,
+               image_ci.extent.height, image_ci.extent.depth, vk::to_string(image_ci.format),
+               static_cast<unsigned long long>(memory_size),
                vk::to_string(vk::Result::eErrorOutOfDeviceMemory));
 }
 
-bool UniqueImage::TryCreate(const vk::ImageCreateInfo& image_ci) {
+bool UniqueImage::TryCreateHostVisible(const vk::ImageCreateInfo& image_ci) {
+    if (!ImageOomRetryEnabled() || image) {
+        return false;
+    }
+    this->image_ci = image_ci;
+    const VkImageCreateInfo image_ci_unsafe = static_cast<VkImageCreateInfo>(image_ci);
+    const VmaAllocationCreateInfo alloc_ci = {
+        .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
+        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
+        .requiredFlags = 0,
+        .preferredFlags = 0,
+        .pool = VK_NULL_HANDLE,
+        .pUserData = nullptr,
+    };
+    VkImage unsafe_image{};
+    VmaAllocationInfo alloc_info{};
+    const VkResult result = vmaCreateImage(allocator, &image_ci_unsafe, &alloc_ci, &unsafe_image,
+                                           &allocation, &alloc_info);
+    if (result != VK_SUCCESS) {
+        // A discrete GPU cannot back an optimal image with host memory (FEATURE_NOT_PRESENT).
+        allocation = {};
+        return false;
+    }
+    image = vk::Image{unsafe_image};
+    size_bytes = alloc_info.size;
+    BbStats::vk_image_bytes.fetch_add(size_bytes, std::memory_order_relaxed);
+    return true;
+}
+
+bool UniqueImage::TryCreate(const vk::ImageCreateInfo& image_ci, bool over_budget_ok) {
     this->image_ci = image_ci;
     ASSERT(!image);
     // bbport: images of BB_VMA_DEDICATED_MB (4) or more get memory of their own, given back to
@@ -141,8 +230,28 @@ bool UniqueImage::TryCreate(const vk::ImageCreateInfo& image_ci) {
     const VkImageCreateInfo image_ci_unsafe = static_cast<VkImageCreateInfo>(image_ci);
     VkImage unsafe_image{};
     VmaAllocationInfo alloc_info{};
-    VkResult result = vmaCreateImage(allocator, &image_ci_unsafe, &alloc_ci, &unsafe_image,
-                                     &allocation, &alloc_info);
+    // bbport BB_VRAM_VMA_BUDGET_MB=N (tests): the first try finds no memory once the allocator's device-local
+    // allocations reach N MiB, as when the driver's budget is full (the card's real budget is never
+    // reached on the test PC), so the full-budget paths below run.
+    static const u64 test_budget = [] {
+        const char* env = std::getenv("BB_VRAM_VMA_BUDGET_MB");
+        return (env && *env ? std::strtoull(env, nullptr, 10) : 0ull) << 20;
+    }();
+    u64 vma_blocks = 0, vma_used = 0;
+    if (test_budget != 0) {
+        Vulkan::VmaDeviceUsage(vma_blocks, vma_used);
+    }
+    VkResult result =
+        test_budget != 0 && vma_used >= test_budget
+            ? VK_ERROR_OUT_OF_DEVICE_MEMORY
+            : vmaCreateImage(allocator, &image_ci_unsafe, &alloc_ci, &unsafe_image, &allocation,
+                             &alloc_info);
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && !over_budget_ok) {
+        // bbport vram083: the budget is full: unused textures go first (TextureCache::InsertImage),
+        // before the driver is left to keep this image in system memory (read over PCIe).
+        allocation = {};
+        return false;
+    }
     if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
         // bbport: VRAM full (6 GB cards, high resolutions). Past the budget the driver keeps the
         // image in system memory, which is slower but no crash (from Supermedo/bloodborne_pc
@@ -266,8 +375,16 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
         allocation_failed = true;
         return;
     }
-    if (!backing->image.TryCreate(image_ci)) {
+    // vram083: on a discrete card the first try stays within the driver's budget; a failure frees
+    // unused textures first (BB_VRAM_RECLAIM=0 off: the driver's system-memory spill at once).
+    static const bool reclaim_first = [] {
+        const char* env = std::getenv("BB_VRAM_RECLAIM");
+        return !(env && env[0] == '0');
+    }();
+    const bool within_budget = reclaim_first && !instance.IsIntegrated();
+    if (!backing->image.TryCreate(image_ci, !within_budget)) {
         allocation_failed = true; // TextureCache::InsertImage frees memory and retries
+        allocation_over_budget = within_budget;
         return;
     }
 
@@ -280,11 +397,21 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
 
 Image::~Image() = default;
 
-bool Image::RetryAllocation() {
-    if (!backing->image.TryCreate(backing->image.image_ci)) {
+bool Image::RetryAllocationHostVisible() {
+    if (!backing->image.TryCreateHostVisible(backing->image.image_ci)) {
         return false;
     }
     allocation_failed = false;
+    allocation_over_budget = false;
+    return true;
+}
+
+bool Image::RetryAllocation(bool over_budget_ok) {
+    if (!backing->image.TryCreate(backing->image.image_ci, over_budget_ok)) {
+        return false;
+    }
+    allocation_failed = false;
+    allocation_over_budget = false;
     return true;
 }
 

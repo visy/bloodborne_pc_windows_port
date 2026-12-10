@@ -60,6 +60,21 @@ constexpr u64 BudgetFor(u64 driver_budget, u64 local_heaps) {
     return local_heaps != 0 ? std::min(driver_budget, local_heaps) : driver_budget;
 }
 
+/// Budget on a card with up to 4 GB: the VRAM heap is the card's size, the driver's budget what this
+/// process may keep in VRAM now (the OS, the desktop and other programs hold the rest: 3.37 of 4 GB
+/// and 2.6 of 3.16 GB in player logs). Marks taken from the heap sat above the budget, so eviction
+/// began after the driver had already moved our memory to system memory (vram083). heap_only (BB_GC_LOW_HEAP=1)
+/// gives the old behaviour back.
+constexpr u64 LowVramBase(u64 heap, u64 driver_budget, bool heap_only) {
+    return heap_only || driver_budget == 0 ? heap : std::min(heap, driver_budget);
+}
+
+/// Texture quality "auto": half textures on cards whose memory is at most `limit` (4352 MiB: the 3, 3.16,
+/// 3.87 and 4 GB cards of player logs; the old limit was 3 GB, which left them at full textures).
+constexpr bool AutoHalf(u64 device_mem, u64 limit) {
+    return device_mem <= limit;
+}
+
 /// Memory a new image cannot take: the usage less the free space in shared memory blocks (an
 /// evicted small texture's hole takes the next one) and images freed but not destroyed yet (the
 /// GPU may still read them for a frame).

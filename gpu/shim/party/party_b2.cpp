@@ -1515,6 +1515,14 @@ u32 LivingBossHandle() {
     return ~0u;
 }
 
+/// NW-6755437: the boss's bar was hidden by the game (a phase change: Ludwig's second-phase scene), not cleared by
+/// its defeat: the fight goes on in a moment, so the first phase's chr reading as gone is no kill and a dead
+/// player's limbo holds (deathrules::PhaseGapHolds). BB_PARTY_BOSS_PHASE_HOLD=0: off.
+bool BossPhaseGap() {
+    static const bool on = !EnvOff("BB_PARTY_BOSS_PHASE_HOLD");
+    return deathrules::PhaseGapHolds(on, BossBarHiddenAgeSeconds());
+}
+
 bool BossBarDying();
 int ChrHp(u64 chr);
 /// Guest (its boss-fight limbo): was the boss that went killed, and is its defeat saved yet? The
@@ -1551,7 +1559,7 @@ void LimboKillTick(bool loading, double now) {
     }
     if (w.gone_at == 0) w.gone_at = now;
     const bool dying = BossBarDying();
-    if (!w.killed && (dying || ChrHp(ChrOfHandle(w.boss_h)) == 0)) {
+    if (!w.killed && !BossPhaseGap() && (dying || ChrHp(ChrOfHandle(w.boss_h)) == 0)) {
         w.killed = true;
         w.killed_at = now;
         Log("boss fight: the boss was killed (%s, %.1f s after its bar's last living frame)",
@@ -4892,6 +4900,16 @@ void HeldDeathTick(const GameSnapshot& s, double now) {
             }
             return;
         }
+        if (limbo_logged == at && BossPhaseGap()) {
+            // The boss changed phase (its bar hidden by the game, the next one not up yet): the limbo goes on.
+            static double gap_logged = 0;
+            if (gap_logged != at) {
+                gap_logged = at;
+                Log("guest: the boss's bar went for a phase change (%.1f s ago): still in the limbo, waiting for the "
+                    "next phase or its defeat", BossBarHiddenAgeSeconds());
+            }
+            return;
+        }
         // User request (2026-10-21): the boss was KILLED while this guest lay dead in the fight (in
         // its limbo, or in the grace with the fight on at its death): it gets up in the arena, no
         // load, once the defeat is saved (PR #6's wait, as the host's arena revive).
@@ -5473,6 +5491,13 @@ bool ScriptedDeathWarpNow(u32 lamp, u32 stage, std::string* why = nullptr) {
     return deathrules::ScriptedDeathWarp(kidnap, moved);
 }
 
+/// BB_PARTY_HOST_DEATH_AFTER_KILL=0 (default on): a host death taken within seconds of a boss kill is
+/// not the lamp revive but the arena revive (NW-caceb74, the Moon Presence's ending).
+bool HostDeathAfterKillOn() {
+    static const bool on = !(std::getenv("BB_PARTY_HOST_DEATH_AFTER_KILL") && std::getenv("BB_PARTY_HOST_DEATH_AFTER_KILL")[0] == '0');
+    return on;
+}
+
 bool HostDeathIntercept() {
     if (!g_on.load() || (Role() != RoleHost && !SoloReviveTest())) {
         return false;
@@ -5521,6 +5546,14 @@ bool HostDeathIntercept() {
         if (v.boss_killed_late) {
             char b[96];
             std::snprintf(b, sizeof b, "boss killed %.1f s after the host's HP 0", kw.killed_at - g_local_death_at);
+            boss = b;
+        } else if (!v.boss_fight && HostDeathAfterKillOn() &&
+                   deathrules::KilledJustBeforeDeath(kw.killed, kw.killed_at, Now())) {
+            // NW-caceb74: the host died within seconds of the kill (a trade): the fight's death, up in the
+            // arena (not at the lamp, outside the arena's fog wall that only a load takes down).
+            v.boss_killed_late = true;
+            char b[96];
+            std::snprintf(b, sizeof b, "boss killed %.1f s before the host's death was taken", Now() - kw.killed_at);
             boss = b;
         }
     }
@@ -7441,8 +7474,15 @@ void HostDownTick(const GameSnapshot& s, double now) {
         if (dv.limbo && !dv.boss_active) {
             if (gone_at == 0) gone_at = now;
             const bool dying = BossBarDying();
+            const bool gap = BossPhaseGap();
+            static bool gap_logged = false;
+            if (gap && !gap_logged) {
+                Log("host death: the boss's bar went for a phase change (%.1f s ago): the limbo goes on until the next "
+                    "phase's bar or his defeat", BossBarHiddenAgeSeconds());
+            }
+            gap_logged = gap;
             // A late kill (before the death was taken) was seen by LimboKillTick.
-            if (!killed && (dying || g_host_limbo_late || (boss_h != ~0u && ChrHp(ChrOfHandle(boss_h)) == 0))) {
+            if (!killed && !gap && (dying || g_host_limbo_late || (boss_h != ~0u && ChrHp(ChrOfHandle(boss_h)) == 0))) {
                 killed = true;
                 Log("host death: the limbo's boss was killed (%s)", dying ? "its bar over a dead chr"
                                                                     : g_host_limbo_late ? "before the death was taken"
@@ -7450,7 +7490,7 @@ void HostDownTick(const GameSnapshot& s, double now) {
             }
             dv.boss_killed = killed;
             const double since = now - gone_at;
-            dv.boss_dying = since < 20.0 && (dying || since < 3.0);
+            dv.boss_dying = gap || (since < 20.0 && (dying || since < 3.0));
             static bool logged = false;
             if (dv.boss_dying && !logged) {
                 logged = true;

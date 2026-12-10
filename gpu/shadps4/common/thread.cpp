@@ -3,6 +3,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <cstdlib>
 #include <ctime>
 #include <string>
 #include <thread>
@@ -230,7 +232,18 @@ void SetThreadName(void* thread, const char* name) {
 void PreciseSleepUntil(std::chrono::steady_clock::time_point deadline) {
     using namespace std::chrono;
     // Woken this long before the deadline, the rest is spun: covers the timer's lateness.
-    constexpr auto spin_margin = microseconds(500);
+    // bbport: the margin follows how late the timer wakes on this PC (per thread): the slowest
+    // recent wake-up, fading by 0.5% a wait, plus 100 us, 300 us to 1 ms (a wake-up later than
+    // 2 ms is the thread not being scheduled, which spinning longer does not help: not counted).
+    // From Supermedo/bloodborne_pc 00092ba6 (Lantern Engine by Awaken).
+    static thread_local double slowest_us = 400.0;
+    // BB_SLEEP_MARGIN=0: the fixed 500 us as before.
+    static const bool adaptive = [] {
+        const char* v = std::getenv("BB_SLEEP_MARGIN");
+        return !(v && v[0] == '0');
+    }();
+    const auto spin_margin = microseconds(
+        adaptive ? static_cast<long long>(std::clamp(slowest_us + 100.0, 300.0, 1000.0)) : 500);
     const auto now = steady_clock::now();
     if (deadline - now > spin_margin) {
 #ifdef _WIN32
@@ -242,6 +255,10 @@ void PreciseSleepUntil(std::chrono::steady_clock::time_point deadline) {
         };
         if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
             WaitForSingleObject(timer, INFINITE);
+            const double late_us =
+                duration<double, std::micro>(steady_clock::now() - (deadline - spin_margin)).count();
+            slowest_us = late_us < 2000.0 ? std::max(late_us, slowest_us * 0.995)
+                                          : slowest_us * 0.995;
         } else {
             // No high-resolution timer (before Windows 10 1803): millisecond sleeps.
             const auto coarse = deadline - milliseconds(2);

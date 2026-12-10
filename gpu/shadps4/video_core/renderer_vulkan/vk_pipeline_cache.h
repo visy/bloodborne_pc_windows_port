@@ -133,6 +133,9 @@ public:
     void WarmUp(bool parallel = false);
     /// Another thread: stops a running parallel WarmUp soon (Esc on the precompile screen).
     void AbortWarmUp();
+    /// bbport: loads the cached permutations of the loaded programs that no preloaded pipeline
+    /// uses (BB_FILL_PERMUTATIONS=0 skips it). Returns how many.
+    u32 FillPermutations();
     /// Stops the pipeline compiler (queued jobs dropped), then closes the cache storage.
     void Sync();
     /// bbport: the startup precompile runs with a progress screen (BB_SHADER_PRECOMPILE, on).
@@ -154,7 +157,7 @@ public:
 
     bool LoadComputePipeline(Serialization::Archive& ar);
     bool LoadGraphicsPipeline(Serialization::Archive& ar);
-    bool LoadPipelineStage(Serialization::Archive& ar, size_t stage);
+    bool LoadPipelineStage(Serialization::Archive& ar, size_t stage, int want_motion = -1);
 
     /// `indirect`: the draw's arguments are in memory (bbport: never skipped while compiling).
     const GraphicsPipeline* GetGraphicsPipeline(const DrawIndirectParams params = {},

@@ -453,6 +453,10 @@ struct Values {
     /// chalice and materials, enter its dungeons). This player's own, read live; OFF by default.
     std::atomic<bool> party_guest_altar{false};
     std::atomic<bool> chalice_glyphdb{false};  ///< 0.8.1: Noxde's community Chalice glyph list at the Ritual Altar (solo and party host)
+    /// 0.8.3 (absol083): Absolution. An NPC this player turned hostile by hitting it goes back to the quest step it was
+    /// at when the player next wakes in the Hunter's Dream (party/absolution.h). Solo and party, this player's own,
+    /// read live; OFF by default (ini absolution; env BB_ABSOLUTION=0/1).
+    std::atomic<bool> absolution{false};
     /// 0.7.9 (gdrf079): a host whose game would close its empty room (~5 s after the last member left) keeps it open
     /// while a title join (a restarted guest) is being served. The host's own, read live; ON by default (a bug fix).
     std::atomic<bool> party_title_room_hold{true};
