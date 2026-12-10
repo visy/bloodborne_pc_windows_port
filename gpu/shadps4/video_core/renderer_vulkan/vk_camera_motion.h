@@ -117,6 +117,7 @@ private:
     VideoCore::TextureCache& texture_cache;
     Runtime& runtime;
     bool debug_overlay = false;
+    bool object_debug = false; ///< BB_OBJECT_MOTION_DEBUG=1: reason codes instead of vectors
     bool for_upscaler = false;
     bool for_frame_generation = false; ///< keeps Camera::constants (FrameGenerationCamera)
     vk::UniqueDescriptorSetLayout motion_desc_layout;

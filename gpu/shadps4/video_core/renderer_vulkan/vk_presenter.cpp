@@ -955,7 +955,28 @@ static void CaptureFg(const Instance& instance, Scheduler& scheduler, vk::Comman
         return value ? std::max<u64>(1, std::strtoull(value, nullptr, 10)) : 120;
     }();
     static bool captured = false;
-    if (!directory || !*directory || captured || resources.serial < first || !resources.count) {
+    // BB_FG_CAPTURE_TRIGGER=<file> (with BB_FG_CAPTURE_DIR): a capture each time the file exists
+    // (it is deleted), into <folder>/<the file's first word, or frame_<serial>>: several frames
+    // of one session (tools/mp/fg_ghost_probe.py).
+    static const char* trigger = std::getenv("BB_FG_CAPTURE_TRIGGER");
+    std::string tag;
+    if (!directory || !*directory || !resources.count) {
+        return;
+    }
+    if (trigger && *trigger) {
+        std::error_code trigger_ec;
+        if (!std::filesystem::exists(trigger, trigger_ec)) {
+            return;
+        }
+        std::ifstream(trigger) >> tag;
+        std::filesystem::remove(trigger, trigger_ec);
+        if (trigger_ec) {
+            return; // still being written: the next frame takes it
+        }
+        for (char& c : tag) {
+            if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') c = '_';
+        }
+    } else if (captured || resources.serial < first) {
         return;
     }
     struct Readback {
@@ -1013,7 +1034,8 @@ static void CaptureFg(const Instance& instance, Scheduler& scheduler, vk::Comman
         }
     }
     if (!add_raw(frame.image, frame.width, frame.height, "presented_real.raw")) return;
-    const auto path = std::filesystem::path(directory) / ("frame_" + std::to_string(resources.serial));
+    const auto path = std::filesystem::path(directory) /
+                      (tag.empty() ? "frame_" + std::to_string(resources.serial) : tag);
     std::error_code ec;
     std::filesystem::create_directories(path, ec);
     if (ec) return;
