@@ -3058,10 +3058,17 @@ void RunTravelSteps(State& st, const GameSnapshot& s, PartyRole role, Clock::tim
         } else {
             // The Hunter's Mark item (EquipParamGoods 100) is SpEffect 2100 (stateInfo 16): applied
             // to the local player as the item use does; the game takes it from there.
+            // A negative id takes the effect off instead (wnl: a member that lacks the darkness the others carry,
+            // as one that got up or came in while it is on).
             const int effect = step.args.empty() ? 2100 : std::atoi(step.args.c_str());
-            const bool ok = ApplySpEffect(effect);
-            Log("test: Hunter's Mark: SpEffect %d %s (%s)", effect, ok ? "applied" : "NOT applied",
-                DescribeHere(s).c_str());
+            if (effect < 0) {
+                const bool ok = RemoveSpEffect(-effect);
+                Log("test: Hunter's Mark: SpEffect %d %s (%s)", -effect, ok ? "removed" : "NOT on", DescribeHere(s).c_str());
+            } else {
+                const bool ok = ApplySpEffect(effect);
+                Log("test: Hunter's Mark: SpEffect %d %s (%s)", effect, ok ? "applied" : "NOT applied",
+                    DescribeHere(s).c_str());
+            }
         }
     } else if (step.kind == TravelStep::HostObj || step.kind == TravelStep::GuestObj ||
                step.kind == TravelStep::HostChr || step.kind == TravelStep::GuestChr) {
@@ -3717,6 +3724,7 @@ void TestDieLocal() { DieForTest(); }
 bool GuestBellEffectOn() { return HasSpEffect(LocalPlayer(), kGuestBellEffect); }
 bool LocalHasSpEffect(int id) { return HasSpEffect(LocalPlayer(), id); }
 bool ApplyLocalSpEffect(int id) { return ApplySpEffect(id); }
+bool RemoveLocalSpEffect(int id) { return RemoveSpEffect(id); }
 bool DropGuestBellEffect() { return RemoveSpEffect(kGuestBellEffect); }
 
 // Mergo's Wet Nurse's darkness (SpEffect 5630, 50 s; 5631 on her): her defeat event 12601800 drops 5630 ~21 s
