@@ -467,6 +467,10 @@ target_compile_options(camera-motion-test PRIVATE -fPIC)
 target_link_libraries(camera-motion-test PRIVATE bbgpu)
 add_dependencies(camera-motion-test host_shaders)
 
+# SharedMemoryBarrierPass: size-1 workgroup dimensions are not divergent (shadPS4 08225c2b3). No GPU.
+add_executable(lds-barrier-test EXCLUDE_FROM_ALL ../tests/test_lds_barrier.cpp ../tests/test_gpu_runtime_stubs.cpp)
+target_include_directories(lds-barrier-test PRIVATE shim shadps4 third_party/gcn/include)
+target_link_libraries(lds-barrier-test PRIVATE bbgpu)
 add_executable(translation-memory-test EXCLUDE_FROM_ALL ../tests/test_translation_memory.cpp
     ../tests/test_gpu_runtime_stubs.cpp)
 target_include_directories(translation-memory-test PRIVATE shim shadps4 third_party/gcn/include)
@@ -488,8 +492,9 @@ foreach(vulkan_test scene-resolution-test taa-shader-test camera-motion-test tra
 endforeach()
 if (WIN32)
     target_compile_definitions(motion-shader-test PRIVATE VK_USE_PLATFORM_WIN32_KHR)
+    target_compile_definitions(lds-barrier-test PRIVATE VK_USE_PLATFORM_WIN32_KHR)
     # bbgpu's Windows dependencies (as bbport links them): NtSetInformationFile (io_file.cpp) etc.
-    foreach(vulkan_test motion-shader-test scene-resolution-test taa-shader-test camera-motion-test
+    foreach(vulkan_test motion-shader-test lds-barrier-test scene-resolution-test taa-shader-test camera-motion-test
             translation-memory-test)
         target_link_libraries(${vulkan_test} PRIVATE ws2_32 iphlpapi synchronization dbghelp ntdll winmm)
     endforeach()

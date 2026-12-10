@@ -117,6 +117,12 @@ TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler&
     pressure_gc_samplers = max_samplers * 7 / 8;
     critical_gc_samplers = max_samplers * 15 / 16;
 
+    // bbport: an image made elsewhere (UniqueImage::Create) that finds no device memory asks this
+    // cache to release unused textures (Mrsuss60 32892b5a, by intent; BB_IMAGE_OOM_RETRY=0 off).
+    SetImageOomHandler(
+        [](void* userdata, u64 bytes) { return static_cast<TextureCache*>(userdata)->ReclaimMemory(bytes); },
+        this);
+
     // texture_quality (Mrsuss60/bloodborne_pc_windows_port 8841db5b, after deadinside28/bloodborne_pc):
     // fixed for the session. Auto = half on cards with 3 GB or less. The size decided on is the
     // card's own device-local memory (not the budget left at start, which shrinks while other
@@ -162,7 +168,9 @@ TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler&
     }
 }
 
-TextureCache::~TextureCache() = default;
+TextureCache::~TextureCache() {
+    SetImageOomHandler(nullptr, nullptr);
+}
 
 void TextureCache::AdjustView(const Image& image, ImageViewInfo& view) {
     const u32 skip = image.info.skip_levels;
@@ -2234,6 +2242,13 @@ ImageId TextureCache::InsertImage(const ImageInfo& info) {
                         (unsigned long long)(freed >> 20), info.size.width, info.size.height);
             std::fflush(stdout);
         }
+        return image_id;
+    }
+    // bbport: Mrsuss60 32892b5a: host-visible memory as the last resort (BB_IMAGE_OOM_RETRY=0: off).
+    if (slot_images[image_id].RetryAllocationHostVisible()) {
+        std::printf("GPU: video memory full: a new %ux%u image is made in host-visible memory\n",
+                    info.size.width, info.size.height);
+        std::fflush(stdout);
         return image_id;
     }
     std::printf("GPU: video memory full: no memory for a %ux%u image after freeing %llu MiB of "
