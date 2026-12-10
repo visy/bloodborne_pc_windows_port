@@ -1728,6 +1728,38 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* pre
     DrawRecord(pipeline, used_prepared, is_indexed, index_offset);
 }
 
+bool Rasterizer::IsEmptyDraw(const GraphicsPipeline* pipeline) const {
+    // bbport: BB_SKIP_EMPTY_DRAWS=0 records every draw as before.
+    static const bool enabled = [] {
+        const char* env = std::getenv("BB_SKIP_EMPTY_DRAWS");
+        return !(env && env[0] == '0');
+    }();
+    if (!enabled || pipeline->GetGraphicsKey().mrt_mask != 0 || db_desc.first ||
+        Regs().vgt_strmout_config.raw != 0) {
+        return false;
+    }
+    const auto stages = pipeline->GetStages();
+    if (stages[u32(Shader::SwStage::Fragment)]) {
+        return false;
+    }
+    for (const Shader::Info* info : stages) {
+        if (!info) {
+            continue;
+        }
+        for (const auto& buffer : info->buffers) {
+            if (buffer.is_written) {
+                return false;
+            }
+        }
+        for (const auto& image : info->images) {
+            if (image.is_written) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw* used_prepared,
                             bool is_indexed, u32 index_offset) {
     BB_SECTION(DrawRecord);
@@ -1790,6 +1822,16 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     motion_geometry = 0;
 
     PrepareRenderState(pipeline);
+    // bbport: a draw with nothing to draw into and no other effect (no colour or depth target, no
+    // pixel shader, no shader writing memory, no stream-out) is not recorded: Bloodborne draws a
+    // vertex-only full-screen triangle ~15 times a frame like that, each a pass of its own.
+    // Idea and conditions from Nightwatch/Lantern (82cd30aa, Lantern Engine by Awaken).
+    // BB_SKIP_EMPTY_DRAWS=0 records them as before.
+    if (IsEmptyDraw(pipeline)) {
+        BbStats::empty_draws.fetch_add(1, std::memory_order_relaxed);
+        bind_prepared = nullptr;
+        return;
+    }
     const u32 draw_colors = std::popcount(pipeline->GetGraphicsKey().mrt_mask);
     // Stencil-only draws (UI masks) too: their depth must become the UI depth.
     if (upscaler->Enabled() && (draw_colors == 1 || (draw_colors == 0 && db_desc.first))) {

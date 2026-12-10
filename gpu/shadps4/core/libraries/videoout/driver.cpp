@@ -22,6 +22,7 @@
 #include "bbport_fast_loading.h"
 #include "bbport_frame_rate.h"
 #include "bbport_latency.h"
+#include "bbport_settings.h"
 #include "video_core/renderer_vulkan/vk_reflex.h"
 #include "bbport_compile_progress.h"
 #include "bbport_heap_sites.h"
@@ -724,7 +725,7 @@ void VideoOutDriver::Flip(const Request& req) {
                         "%.0f write faults/s, %lld hot pages; GPU thread %.2f us/draw, "
                         "%.0f draws/frame, idle %.1f%%; blocked: recorder %.1f%%, host copies "
                         "%.1f%% (%.0f/frame, %.0f/frame not needed), copy threads %.1f%%, GPU ticks %.1f%%; "
-                        "reduced-size draws %.0f/frame of %.0f in the scene\n",
+                        "reduced-size draws %.0f/frame of %.0f in the scene; empty draws skipped %.0f/frame\n",
                         frames / window, worst_ms, EmulatorSettings.GetVblankFrequency(), compiles,
                         compile_ns / 1e6, static_cast<unsigned long long>(direct),
                         faults / window, static_cast<long long>(BbStats::hot_pages.load()),
@@ -737,7 +738,8 @@ void VideoOutDriver::Flip(const Request& req) {
                         BbStats::copy_threads_wait_ns.exchange(0) / (window * 1e7),
                         BbStats::tick_wait_ns.exchange(0) / (window * 1e7),
                         frames ? double(BbStats::reduced_draws.exchange(0)) / frames : 0.0,
-                        frames ? double(BbStats::scene_draws.exchange(0)) / frames : 0.0);
+                        frames ? double(BbStats::scene_draws.exchange(0)) / frames : 0.0,
+                        frames ? double(BbStats::empty_draws.exchange(0)) / frames : 0.0);
             BbCompileProgress::PrintStats();
             VideoCore::PageManager::ReportFaultSites();
             if (const u64 notes = BbStats::cpu_write_notes.exchange(0)) {
@@ -991,6 +993,15 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
 
     Common::SetCurrentThreadName("shadPS4:PresentThread");
     Common::SetCurrentThreadRealtime(vblank_period);
+#ifdef _WIN32
+    // bbport: SetCurrentThreadRealtime does nothing on Windows: the thread that times the flips ran
+    // at normal priority beside the game's busy threads and woke late for a frame's time. It sleeps
+    // nearly all the time. BB_PRESENT_PRIORITY=0: as before. Idea from Supermedo/bloodborne_pc
+    // 00092ba6 (Lantern Engine by Awaken, GPL-2.0 section 7 notice in CREDITS).
+    if (const char* v = std::getenv("BB_PRESENT_PRIORITY"); !(v && v[0] == '0')) {
+        Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
+    }
+#endif
 
     Common::AccurateTimer timer{vblank_period};
 
@@ -1053,6 +1064,21 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
     // next vblank tick.
     bool immediate_flips = frame_limit != 0 || EmulatorSettings.IsUncappedVblank();
 
+    // bbport: the 30 / 60 / 90 FPS presets (vblank 30..120 Hz, no frame limit) flipped a frame on
+    // the vblank tick after it was done, with up to two frames waiting for it: about 50 ms from
+    // the pad read to the picture, and the low-latency gate (bbgpu.cpp LowLatencyGate) had no
+    // limit to work with, so it did nothing there. With ll_pacing on the preset's own rate
+    // (vblank Hz / (flip rate + 1)) is the presenter's frame limit: a done frame is flipped at its
+    // slot at once, and the gate keeps the game from queueing ahead. Same idea as Supermedo/
+    // bloodborne_pc 00092ba6 "even present pacing and low input lag in the 30/60/90 FPS modes"
+    // (Lantern Engine by Awaken), built on this tree's presenter limit. BB_VBLANK_LIMIT=0: flips
+    // on vblank ticks as before.
+    static const bool preset_limiter_allowed = [] {
+        const char* v = std::getenv("BB_VBLANK_LIMIT");
+        return !(v && v[0] == '0') && !EmulatorSettings.IsUncappedVblank();
+    }();
+    bool preset_limited = false;
+
     // bbport: fast loading (bbport_fast_loading.h; idea from droogie/bbhost): while a loading screen
     // is up, flips are made at once and vblank ticks come every 2 ms, so the loaders step as fast
     // as the machine allows.
@@ -1062,16 +1088,30 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
         timer.Start();
         const bool fast = bbport::fastload::Tick();
         // The live clock is installed after this thread starts: ask every iteration (0 = live mode off).
-        if (const u32 limit = limit_wanted()) {
-            if (limit != frame_limit) {
+        u32 wanted_limit = limit_wanted();
+        const bool was_preset_limited = preset_limited;
+        preset_limited = false;
+        if (!wanted_limit && preset_limiter_allowed && !startup_frame_limit &&
+            BbSettings::Get().ll_pacing.load(std::memory_order_relaxed)) {
+            wanted_limit = std::max(1u, EmulatorSettings.GetVblankFrequency() / (main_port.flip_rate + 1u));
+            preset_limited = true;
+        }
+        if (wanted_limit) {
+            if (wanted_limit != frame_limit) {
                 immediate_flips = true;
-                frame_limit = limit;
+                frame_limit = wanted_limit;
                 frame_period = std::chrono::nanoseconds(1000000000 / frame_limit);
                 slack = frame_period / 16;
                 next_flip = std::chrono::steady_clock::now();
                 std::printf("VideoOut: frame limit %u FPS (%s)\n", frame_limit,
-                            BbFrameRate::VrrCap() ? "live, variable refresh rate" : "live");
+                            preset_limited ? "vblank preset, low latency"
+                            : BbFrameRate::VrrCap() ? "live, variable refresh rate" : "live");
             }
+        } else if (was_preset_limited) {
+            // ll_pacing was switched off: back to flips on vblank ticks.
+            immediate_flips = false;
+            frame_limit = 0;
+            std::printf("VideoOut: frame limit off (vblank preset, flips on ticks)\n");
         }
         // Reflex's latency sleep holds the presenter's rate too (its minimum frame interval), once Reflex runs.
         Libraries::VideoOut::SetPresenterLimit(frame_limit);
@@ -1092,7 +1132,7 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
         auto& vblank_status = main_port.vblank_status;
         const auto now = std::chrono::steady_clock::now();
         const bool flip_slot = !frame_limit || fast || now >= next_flip;
-        if (flip_slot && vblank_status.count % (main_port.flip_rate + 1) == 0) {
+        if (flip_slot && (preset_limited || vblank_status.count % (main_port.flip_rate + 1) == 0)) {
             const auto request = receive_request();
             if (request && frame_limit) {
                 next_flip = next_slot(next_flip);
@@ -1137,7 +1177,7 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
             main_port.vblank_cv.notify_all();
         }
 
-        if ((!immediate_flips && !fast) || main_port.flip_rate != 0) {
+        if ((!immediate_flips && !fast) || (main_port.flip_rate != 0 && !preset_limited)) {
             timer.End();
             continue;
         }
