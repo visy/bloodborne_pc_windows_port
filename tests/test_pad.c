@@ -691,6 +691,57 @@ int main(void) {
         }
         mk_mode=0;
     }
+    /* Two gamepads (BB_PAD_FOLLOW; from Supermedo/bloodborne_pc ec6f5b3c's test, adapted): the game reads the first
+     * until the other one gets input. */
+    {
+        inject(path,"");
+        for (int b=0; b<SDL_GAMEPAD_BUTTON_COUNT; ++b) SDL_SetJoystickVirtualButton(joystick,b,false);
+        SDL_UpdateJoysticks();
+        SDL_UpdateGamepads();
+        pad_scan_us=0;
+        assert(pad_read_state(1,&data)==0);
+        SDL_Gamepad *first=gamepad;
+        assert(first && pad_slot_count==1);
+        desc.name="bbport second controller";
+        desc.ntouchpads=0;
+        desc.touchpads=NULL;
+        SDL_JoystickID id2=SDL_AttachVirtualJoystick(&desc);
+        assert(id2!=0);
+        SDL_Joystick *second=SDL_OpenJoystick(id2);
+        assert(second);
+        assert(SDL_SetJoystickVirtualButton(second,SDL_GAMEPAD_BUTTON_EAST,true)); /* held when found: no press */
+        SDL_UpdateJoysticks();
+        SDL_UpdateGamepads();
+        pad_scan_us=0; /* the next read looks for new gamepads */
+        assert(pad_read_state(1,&data)==0 && gamepad==first && pad_slot_count==2);
+        assert(SDL_SetJoystickVirtualButton(second,SDL_GAMEPAD_BUTTON_SOUTH,true)); /* a press */
+        SDL_UpdateJoysticks();
+        SDL_UpdateGamepads();
+        assert(pad_read_state(1,&data)==0 && gamepad!=first);
+        assert(pad_read_state(1,&data)==0 && gamepad!=first); /* still held: stays */
+        assert(SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTX,30000)); /* the first one's stick */
+        SDL_UpdateJoysticks();
+        SDL_UpdateGamepads();
+        assert(pad_read_state(1,&data)==0 && gamepad==first);
+        /* Both pressed at once (devices that mirror each other): the read one stays. */
+        assert(SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_NORTH,true));
+        assert(SDL_SetJoystickVirtualButton(second,SDL_GAMEPAD_BUTTON_NORTH,true));
+        SDL_UpdateJoysticks();
+        SDL_UpdateGamepads();
+        assert(pad_read_state(1,&data)==0 && gamepad==first);
+        /* BB_PAD_FOLLOW=0 would keep the first: the switch is the only difference, covered by pad_follow. */
+        assert(SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_NORTH,false));
+        assert(SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTX,0));
+        SDL_CloseJoystick(second);
+        assert(SDL_DetachVirtualJoystick(id2));
+        SDL_UpdateJoysticks();
+        SDL_UpdateGamepads();
+        pad_scan_us=0;
+        assert(pad_read_state(1,&data)==0 && gamepad==first && pad_slot_count==1);
+        for (int i=0; i<pad_slot_count; ++i) SDL_CloseGamepad(pad_slots[i].pad);
+        pad_slot_count=0;
+        puts("PASS: following the gamepad with input");
+    }
     SDL_CloseJoystick(joystick);
     if (gamepad) SDL_CloseGamepad(gamepad);
     gamepad=NULL;

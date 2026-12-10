@@ -74,6 +74,7 @@ What they do for a player: [docs/PARTY.md](../PARTY.md).
 | `BB_GAME_MENU_TRACE` | Test aid (scripted menu walks, `tools/mp/smoke_party.py --only rules`): `1` logs the System menu events: `Game menu: page N NAME open`, `Game menu: page N rows (K): NAME=VALUE ...` (the rows separated by a bar) (" (CUT)" after a text past its column), `Game menu: row 'NAME' -> VALUE` for each change a page applies, `Settings: bbport.ini KEY=VALUE` for each key a save changes | off |
 | `BB_SAVE_BACKUP_MINUTES` | Back up every (min) | 10 (0 = only at start) |
 | `BB_SAVE_BACKUP_KEEP` | Backups to keep | 10 |
+| `BB_SAVE_BACKUP_DAYS` | Also keep the last backup of each of the newest N days | 14 (0 = off) |
 | `BB_SAVE_SESSION_KEEP` | Party session snapshots kept (both save folders, taken right before each party session for the launcher's *Undo last party session*; `0` = none) | 5 |
 | `BB_PARTY_RESTART` | Restart the game after a crash | 1 (`run.bat`) |
 | `BB_PARTY_LOG` | Advanced / Debug: Party logging level (set without a party too) | unset = normal (`verbose`, `trace`); [logging.md](logging.md) |
