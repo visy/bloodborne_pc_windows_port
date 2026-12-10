@@ -473,6 +473,32 @@ class BuildReleaseTests(unittest.TestCase):
             touch(repo, 'a.txt', b'changed')
             self.assertTrue(build_release.tracked_dirty(repo))
 
+    def test_native_tests_step_stops_release(self):
+        """A failing run_party_tests.py (failed, unbuilt or missing test exe) stops the release; --dry-run runs nothing."""
+        from unittest import mock
+        repo, build = Path('R'), Path('B')
+        with mock.patch.object(build_release.subprocess, 'run') as run:
+            run.return_value = mock.Mock(returncode=0)
+            build_release.step_native_tests(repo, build, 6, False)
+            cmd = run.call_args[0][0]
+            self.assertIn('run_party_tests.py', cmd[1])
+            self.assertEqual(cmd[2:4], ['--all', '--jobs'])
+            self.assertIn('6', cmd)
+            self.assertEqual(cmd[cmd.index('--build') + 1], str(build))
+            run.return_value = mock.Mock(returncode=1)
+            with self.assertRaises(SystemExit) as cm:
+                build_release.step_native_tests(repo, build, 6, False)
+            self.assertIn('native unit tests FAILED', str(cm.exception))
+            run.reset_mock()
+            build_release.step_native_tests(repo, build, 6, True)
+            run.assert_not_called()
+
+    def test_skip_native_tests_flag(self):
+        import inspect
+        src = inspect.getsource(build_release.main)
+        self.assertIn('--skip-native-tests', src)
+        self.assertIn('a.skip_native_tests', src)
+
     def test_clone_has_no_source_tags(self):
         """The release clone must not carry the source repository's (upstream) tags."""
         with tempfile.TemporaryDirectory() as t:

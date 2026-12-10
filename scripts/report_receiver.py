@@ -88,6 +88,15 @@ def make_server(folder, bind="127.0.0.1", port=8787, max_total=2000 * 1024 * 102
             self.end_headers()
             self.wfile.write(body)
 
+        def _drain(self, length):
+            """Reads and drops the unread request body. Answering and closing with it unread makes Windows reset the
+            connection, and the sender then sees ConnectionAbortedError instead of the 429 / 507 answer."""
+            while length > 0:
+                chunk = self.rfile.read(min(length, 65536))
+                if not chunk:
+                    break
+                length -= len(chunk)
+
         def do_POST(self):
             try:
                 length = int(self.headers.get("Content-Length", ""))
@@ -99,8 +108,10 @@ def make_server(folder, bind="127.0.0.1", port=8787, max_total=2000 * 1024 * 102
             sender = sender_of(self.client_address[0], self.headers.get("X-Forwarded-For", ""), trusted)
             recent = [t for t in seen.get(sender, []) if now - t < 3600]
             if len(recent) >= PER_HOUR:
+                self._drain(length)
                 return self._answer(429, "too many reports")
             if sum(p.stat().st_size for p in folder.glob("*.zip")) + length > max_total:
+                self._drain(length)
                 return self._answer(507, "full")
             data = self.rfile.read(length)
             if len(data) != length or not data.startswith(b"PK") or zip_problem(data):

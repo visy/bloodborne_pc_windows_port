@@ -3,7 +3,7 @@ r"""One command from a committed release commit to a checked zip and the publish
 
     python tools/release/build_release.py X.Y.Z --base E:\games\bbport\rel<previous>
            [--commit SHA] [--src E:\games\bbport\src] [--work DIR] [--out-root E:\games\bbport]
-           [--title T] [--notes FILE] [--jobs N] [--dry-run]
+           [--title T] [--notes FILE] [--jobs N] [--skip-native-tests] [--dry-run]
 
 Steps, each skipped when its output exists and matches (so a stopped run resumes):
   1. clone   <src> at --commit (default: master) into --work (default <out-root>\agents\relclone<XYZ>)
@@ -14,6 +14,8 @@ Steps, each skipped when its output exists and matches (so a stopped run resumes
   3. configure  tools/release/configure_pgo.py (submodules, libatrac9, FSR patches, committed PGO profile).
   4. build   cmake --build <work>\repo\out\gpu-pgo-gen with mingw64 on PATH, below-normal priority, through
              the machine-wide build queue (tools/mp/game_queue.py pool "build", as tools/agent/build.py).
+     native tests: scripts/run_party_tests.py --all --jobs N --build <that build dir> (builds and runs every native
+             *-test; a failing, unbuildable or missing test exe stops the release). --skip-native-tests omits it.
   5. stage   stage.py X.Y.Z <work>\repo\out\release <out-root>\relXYZ --base BASE  (build id must be this commit,
              not -dirty; submodule changes from the FSR patches do not count).
   6. zip     make_zip.py -> <out-root>\bloodborne_pc_windows_port_vX.Y.Z.zip (+ .stamp.json).
@@ -123,6 +125,22 @@ def run(cmd, **kw):
         die(f"{Path(str(cmd[1] if len(cmd) > 1 else cmd[0])).name} failed with exit code {r.returncode}")
 
 
+def step_native_tests(repo, build, jobs, dry, env=None):
+    """Build and run every native *-test in the release build dir; stop the release on any failure.
+
+    run_party_tests.py --all builds each test target and runs it, so a missing exe is built, and one that cannot be
+    built or started counts as a failure (pytest alone only runs exes that already exist, so a stale or missing test
+    passed silently)."""
+    cmd = [sys.executable, repo / "scripts" / "run_party_tests.py", "--all", "--jobs", jobs, "--build", build]
+    say("native tests: run_party_tests.py --all")
+    if dry:
+        return
+    r = subprocess.run([str(c) for c in cmd], cwd=str(repo), env=env)
+    if r.returncode:
+        die(f"native unit tests FAILED (run_party_tests.py exit code {r.returncode}); the release is stopped. "
+            f"Fix them, or pass --skip-native-tests to go on anyway")
+
+
 def step_clone(a, repo, commit, dry):
     if (repo / ".git").exists():
         head = git(repo, "rev-parse", "HEAD").stdout.strip()
@@ -158,6 +176,7 @@ def main(argv=None):
     ap.add_argument("--title")
     ap.add_argument("--notes", help="release notes file (default: the CHANGES.md section, written next to the zip)")
     ap.add_argument("--jobs", type=int, default=int(os.environ.get("BB_BUILD_JOBS", "6")))
+    ap.add_argument("--skip-native-tests", action="store_true", help="do not build and run the native unit tests")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     ver = a.version
@@ -220,6 +239,18 @@ def main(argv=None):
             if not exe_matches(exe, ver, commit):
                 ident = rc.exe_build_id(exe, ver) if exe.is_file() else None
                 die(f"the build finished but {exe} names {ident} (wanted a clean build of {commit[:10]})")
+
+    if a.skip_native_tests:
+        say("native tests: skipped (--skip-native-tests)")
+    elif not a.dry_run and not (build / "build.ninja").is_file():
+        die(f"native tests: {build} has no build.ninja (use --skip-native-tests to go on without them)")
+    else:
+        if a.dry_run:
+            step_native_tests(repo, build, a.jobs, True)
+        else:
+            from game_queue import game_slots
+            with game_slots(1, str(build), pool="build", label="build_release tests"):
+                step_native_tests(repo, build, a.jobs, False, build_env(a.jobs))
 
     stamp = Path(str(stage_dir) + ".stamp.json")
     if exe.is_file() and stamp_ok(stamp, commit, stage_dir / "out" / "bbport.exe") and \
