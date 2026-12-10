@@ -1829,12 +1829,23 @@ int TestHpValue(std::uint64_t data, int pct) {
 
 void KillLoadedEnemyForTest(const char* what, std::uint32_t want, bool by_id, bool hp_only = false, int hp_pct = 0,
                             bool npc_hit = false, bool unattributed = false) {
-    const auto list = balance::LoadedEnemies();
+    auto list = balance::LoadedEnemies();
+    static std::set<std::uint32_t> picked;  // every enemy a test kill picked so far
     float me[3] = {};
     const std::uint64_t player = LocalPlayer();
     const bool have_me = player && balance::ChrPosition(player, me);
     int alive = 0;
     for (const auto& e : list) alive += e.alive ? 1 : 0;
+    if (!want && unattributed && have_me) {
+        // guest_kill=0:unk (killrec083): the enemy standing next to the spawn (Old Yharnam 2300950, 1498 HP, 3 m) does not
+        // die from an HP 0 write (its own state machine, not a lethal hit), so the nearest pick never reached the kill
+        // record; skip the enemies within 10 m and those this test already picked (a kill by the death path can show
+        // alive for a while: the earlier pick came up again, a run's third kill was the second).
+        for (auto& e : list) {
+            const float dx = e.pos[0] - me[0], dy = e.pos[1] - me[1], dz = e.pos[2] - me[2];
+            if ((e.have_pos && dx * dx + dy * dy + dz * dz < 100.0f) || picked.count(e.entity)) e.alive = false;
+        }
+    }
     const int k = have_me || want ? PickEnemyKillTarget(list, want, me, 500.0f) : -1;
     if (k < 0 && want && hp_only) {
         // ':hp' on a boss outside the census: its chr by entity id (0x13C97A0, as the boss clear
@@ -1884,6 +1895,7 @@ void KillLoadedEnemyForTest(const char* what, std::uint32_t want, bool by_id, bo
         return;
     }
     const auto& t = list[size_t(k)];
+    picked.insert(t.entity);
     const float dx = t.pos[0] - me[0], dy = t.pos[1] - me[1], dz = t.pos[2] - me[2];
     const int hp0 = balance::EnemyHp(t.chr);
     Log("test: %s: entity %u (census key %u; loaded, HP %d) at (%.1f, %.1f, %.1f), %.1f m away; %zu loaded enemies, "
