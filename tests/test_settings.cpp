@@ -188,6 +188,20 @@ int main() {
     assert(!s.chalice_glyphdb);
     assert(bb_test_setenv("BB_CHALICE_GLYPHDB", "") == 0);
     s.chalice_glyphdb = false;
+    // 0.8.3 (absol083): Absolution: OFF by default, ini key + variable
+    assert(bb_test_setenv("BB_ABSOLUTION", "") == 0);
+    BbSettings::Load();
+    assert(!s.absolution);
+    s.absolution = true;
+    BbSettings::Save();
+    assert(Read(path).find("absolution=1\n") != std::string::npos);
+    BbSettings::Load();
+    assert(s.absolution);
+    assert(bb_test_setenv("BB_ABSOLUTION", "0") == 0);
+    BbSettings::Load();
+    assert(!s.absolution);
+    assert(bb_test_setenv("BB_ABSOLUTION", "") == 0);
+    s.absolution = false;
     s.party_kill_record = true;
     s.party_gather = true;
     s.party_key_items_summoned = true;

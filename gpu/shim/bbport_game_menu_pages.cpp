@@ -1798,6 +1798,10 @@ void DefineAll() {
     own(&Values::party_title_room_hold, "Room for rejoin guest", "Комната вернувш. гостю",
         "Host: your empty room stays open for a guest restarting its game and rejoining from its title. On",
         "Хост: пустая комната остаётся открытой для гостя, что перезапустил игру и входит с заставки. Вкл.");
+    // 0.8.3 (absol083): Absolution (party/absolution.h); solo and party, read live, off by default.
+    own(&Values::absolution, "Absolution", "Отпущение",
+        "Waking in the Hunter's Dream calms NPCs you turned hostile by hitting them. Solo too. Off by default",
+        "Пробуждение в Сне охотника успокаивает NPC, которых вы разозлили ударами. И в одиночку. По умолч. выкл.");
 
     AddPage("My party: Your items", "Моя группа: предметы",
             "Yours: what the party brings into your own save: the host's item rewards, bells, key items (bbport)",
