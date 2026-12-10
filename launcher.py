@@ -2417,6 +2417,9 @@ def settings_env(s: dict) -> dict:
     env["BB_SAVE_LOG"] = "1" if on("feat_save_log", False) else "0"
     # Sound timing log for crackle reports: late buffers, underruns, a summary per minute
     env["BB_AUDIO_LOG"] = "1" if on("feat_audio_log", False) else "0"
+    # Loading log: one line per load step, and a report when a loading screen stays up for 40 s (stuck load reports).
+    # Left unset when off so a BB_LOAD_TRACE the user set by hand still works.
+    env["BB_LOAD_TRACE"] = "1" if on("feat_load_log", False) else None
     # Guest CPU savings (ported idea: droogie/bbhost): GX job barrier steal, work-pool node cache. Off by default.
     env["BB_JOB_BARRIER_STEAL"] = "1" if on("feat_job_barrier_steal", False) else "0"
     env["BB_WORKPOOL_NODE_CACHE"] = "1" if on("feat_workpool_node_cache", False) else "0"
@@ -3739,6 +3742,7 @@ class BloodborneLauncher(tk.Tk):
         self.feat_skip_network_choice = tk.BooleanVar(value=self.settings.get("feat_skip_network_choice", True))
         self.feat_save_log = tk.BooleanVar(value=self.settings.get("feat_save_log", False))
         self.feat_audio_log = tk.BooleanVar(value=self.settings.get("feat_audio_log", False))
+        self.feat_load_log = tk.BooleanVar(value=self.settings.get("feat_load_log", False))
         self.feat_job_barrier_steal = tk.BooleanVar(value=self.settings.get("feat_job_barrier_steal", False))
         self.feat_workpool_node_cache = tk.BooleanVar(value=self.settings.get("feat_workpool_node_cache", False))
         self.feat_boss_log = tk.BooleanVar(value=self.settings.get("feat_boss_log", False))
@@ -4389,6 +4393,11 @@ class BloodborneLauncher(tk.Tk):
         self._check(sec, "Audio log (crackling sound)", self.feat_audio_log,
                     "Logs late sound buffers, sound dropouts and a sound timing summary once a minute, "
                     "for crackling or popping reports. At most one line a second. Default: off (BB_AUDIO_LOG).")
+        self._check(sec, "Loading log (stuck loading screen)", self.feat_load_log,
+                    "Logs each step of every map load and, when a loading screen stays up for 40 seconds, a "
+                    "report of what the load is waiting for (the game's load steps, the file loader threads, "
+                    "the map blocks, the files it keeps opening), for reports of an endless loading screen. "
+                    "Costs a few log lines per load. Default: off (BB_LOAD_TRACE).")
         self._check(sec, "Input log (stuck or lost button)", self.feat_input_log,
                     "Logs mouse button presses and releases (mouse & keyboard mode) and the repairs of a button "
                     "left held, for reports of R1 or another button that sticks or does nothing. Default: off (BB_INPUT_LOG).")
@@ -6931,6 +6940,7 @@ class BloodborneLauncher(tk.Tk):
             "feat_skip_network_choice": self.feat_skip_network_choice.get(),
             "feat_save_log": self.feat_save_log.get(),
             "feat_audio_log": self.feat_audio_log.get(),
+            "feat_load_log": self.feat_load_log.get(),
             "feat_job_barrier_steal": self.feat_job_barrier_steal.get(),
             "feat_workpool_node_cache": self.feat_workpool_node_cache.get(),
             "feat_boss_log": self.feat_boss_log.get(),
