@@ -123,6 +123,22 @@ int main() {
     assert(instanced.Prepare(single).load == kept.store);
     assert(instanced.stats.dropped_instanced == 2);
 
+    // Issue #42: a batch of characters skinned from a shared palette (faces of player-built
+    // characters) keeps its history while other instanced batches are dropped.
+    assert(ClassifyBuffer(49152) == BufferRole::Skeleton && IsSharedPalette(49152));
+    assert(!IsSharedPalette(13312) && !IsSharedPalette(12912) && !IsSharedPalette(49153));
+    assert(ClassifyBuffer(49153) == BufferRole::Other);
+    Draw faces = batch;
+    faces.characters = true;
+    const auto face_first = instanced.Prepare(faces);
+    assert(face_first.store && !face_first.load && face_first.instances == 3);
+    instanced.NextFrame();
+    assert(instanced.Prepare(faces).load == face_first.store);
+    assert(!instanced.Prepare(batch).store); // the ordinary batch is still dropped
+    shared_palettes = false; // BB_OBJECT_MOTION_FACE=0: the old size rule
+    assert(ClassifyBuffer(49152) == BufferRole::Other && !IsSharedPalette(49152));
+    shared_palettes = true;
+
     assert(JitterPhases(1920, 1920) == 8);
     assert(JitterPhases(1280, 1920) == 18);
     assert(JitterPhases(960, 1920) == 32);

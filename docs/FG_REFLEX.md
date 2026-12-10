@@ -26,7 +26,11 @@ cadence (GPL-3.0-or-later). Frame generation is **off by default** and costs not
   is offered as an option. Drivers with an older revision of the extension (e.g. 581.57 on an
   RTX 3070 reports revision 2) keep it off and say so.
 - **Object motion** while frame generation runs: instanced batches get camera motion only (no
-  per-instance history matched by draw order, which culling can reorder).
+  per-instance history matched by draw order, which culling can reorder), except the batches of
+  characters' inner face parts (0.8.3). Faces have their own vectors since 0.8.3 (issue #42: a
+  face running toward the camera was drawn twice in generated frames; `BB_OBJECT_MOTION_FACE=0`
+  is the old behaviour; [motion_vectors.md](motion_vectors.md)). Object motion vectors must be
+  on (the launcher's default) for characters to interpolate cleanly.
 
 Frame generation and Reflex apply at the next start. Without support the game presents normally
 and the log and the Insert menu (*Upscaler* tab) say why.
@@ -50,6 +54,9 @@ The FPS counter and the performance HUD show presented and rendered frames per s
 - `BB_FG_TRACE=1`: per rendered frame, its GPU timestamps and slot deadlines.
 - `BB_FG_CAPTURE_DIR=<folder>` (`BB_FG_CAPTURE_FRAME`, default 120): one generated frame's guides
   and outputs as raw files; `python tools/windows/analyze_fg_guides.py <folder>/frame_<n>`.
+  `BB_FG_CAPTURE_TRIGGER=<file>`: a dump each time the file appears (its first word names the
+  folder), several in one session; `python tools/mp/fg_ghost_probe.py` scripts a run toward the
+  camera with dumps and turns them into PNGs (rendered frame, generated frame, vectors).
 - `BB_REFLEX_TIMING=1`: the driver's latency reports and a CPU pad-sample-to-present interval
   (`python tools/windows/analyze_reflex.py <log>`); neither is input-to-photon latency.
 - `tools/windows/analyze_presentmon.py` (PresentMon CSVs), `analyze_stability.py` (memory samples).
