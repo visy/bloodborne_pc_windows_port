@@ -532,7 +532,7 @@ MY_PARTY_TAB = [
          "A spot you mark on the in-game map (right click, R3 or P) shows on every companion's map, and theirs "
          "on yours. Needs the in-game map. Also in the game: System > Party Settings > My party: Chat & markers. Default: off "
          "(bbport.ini party_map_marks)."),
-        ("check", "party_cheat_watch", "Log suspicious party vitals (host)",
+        ("check", "party_cheat_watch", "Log odd vitals (host)",
          "When you host: your log names a member whose level, max HP or max stamina no unmodified game shows (the "
          "player's name is in the line, and the logs you share). Report only: nobody is refused, kicked or banned. "
          "Also in the game: System > Party Settings > My party: Chat & markers. Default: off (bbport.ini party_cheat_watch)."),
