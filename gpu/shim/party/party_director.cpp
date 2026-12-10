@@ -1828,13 +1828,24 @@ int TestHpValue(std::uint64_t data, int pct) {
 }
 
 void KillLoadedEnemyForTest(const char* what, std::uint32_t want, bool by_id, bool hp_only = false, int hp_pct = 0,
-                            bool npc_hit = false) {
-    const auto list = balance::LoadedEnemies();
+                            bool npc_hit = false, bool unattributed = false) {
+    auto list = balance::LoadedEnemies();
+    static std::set<std::uint32_t> picked;  // every enemy a test kill picked so far
     float me[3] = {};
     const std::uint64_t player = LocalPlayer();
     const bool have_me = player && balance::ChrPosition(player, me);
     int alive = 0;
     for (const auto& e : list) alive += e.alive ? 1 : 0;
+    if (!want && unattributed && have_me) {
+        // guest_kill=0:unk (killrec083): the enemy standing next to the spawn (Old Yharnam 2300950, 1498 HP, 3 m) does not
+        // die from an HP 0 write (its own state machine, not a lethal hit), so the nearest pick never reached the kill
+        // record; skip the enemies within 10 m and those this test already picked (a kill by the death path can show
+        // alive for a while: the earlier pick came up again, a run's third kill was the second).
+        for (auto& e : list) {
+            const float dx = e.pos[0] - me[0], dy = e.pos[1] - me[1], dz = e.pos[2] - me[2];
+            if ((e.have_pos && dx * dx + dy * dy + dz * dz < 100.0f) || picked.count(e.entity)) e.alive = false;
+        }
+    }
     const int k = have_me || want ? PickEnemyKillTarget(list, want, me, 500.0f) : -1;
     if (k < 0 && want && hp_only) {
         // ':hp' on a boss outside the census: its chr by entity id (0x13C97A0, as the boss clear
@@ -1884,6 +1895,7 @@ void KillLoadedEnemyForTest(const char* what, std::uint32_t want, bool by_id, bo
         return;
     }
     const auto& t = list[size_t(k)];
+    picked.insert(t.entity);
     const float dx = t.pos[0] - me[0], dy = t.pos[1] - me[1], dz = t.pos[2] - me[2];
     const int hp0 = balance::EnemyHp(t.chr);
     Log("test: %s: entity %u (census key %u; loaded, HP %d) at (%.1f, %.1f, %.1f), %.1f m away; %zu loaded enemies, "
@@ -1891,6 +1903,7 @@ void KillLoadedEnemyForTest(const char* what, std::uint32_t want, bool by_id, bo
     const int echoes0 = ReadGameState(false).echoes;
     Log("test: %s: before: own Echoes %d; %s", what, echoes0, balance::DescribeKillEchoGates(t.chr).c_str());
     const char* how = "none";
+    if (!npc_hit && !unattributed) balance::TestNotePlayerKill(t.chr);  // a test kill stands for a player's hit (the kill record's rule)
     if (hp_only) {
         // ':hp': only HP 0, the state a lethal hit leaves: the chr's own update runs its death.
         // ':npc' (guest_kill=0:npc, NW-c18f60b): the lethal hit is marked as a non-player's (an NPC's fire).
@@ -3291,8 +3304,9 @@ void RunTravelSteps(State& st, const GameSnapshot& s, PartyRole role, Clock::tim
         // own copy (split travel: an enemy killed while the players are apart).
         // guest_kill=ENTITY:hp on a boss: its HP 0 on the guest's game (a lone guest's boss kill).
         const bool npc_hit = step.args.rfind("npc", 0) == 0;  // guest_kill=0:npc: HP 0 by a non-player's hit
-        KillLoadedEnemyForTest("guest_kill", step.id, false, step.args.rfind("hp", 0) == 0 || npc_hit,
-                               std::atoi(step.args.c_str() + (step.args.rfind("hp", 0) == 0 ? 2 : 0)), npc_hit);
+        const bool unk = step.args.rfind("unk", 0) == 0;      // guest_kill=0:unk: HP 0, no lethal hit logged (fall, script)
+        KillLoadedEnemyForTest("guest_kill", step.id, false, step.args.rfind("hp", 0) == 0 || npc_hit || unk,
+                               std::atoi(step.args.c_str() + (step.args.rfind("hp", 0) == 0 ? 2 : 0)), npc_hit, unk);
     } else if (step.kind == TravelStep::HostKill) {
         // A boss (or any enemy) killed as the game's own death path: ForceDead on its entity id; the
         // boss-defeat EMEVD (4[00] death state -> 2003[12]) and the Lua boss clear follow.
@@ -5287,7 +5301,9 @@ void PartyDirector::ConfigureFromEnv() {
                 if (step.kind == TravelStep::HostWarp || step.kind == TravelStep::HostKill) {
                     step.id = static_cast<std::uint32_t>(std::strtoul(item.c_str() + 10, nullptr, 10));
                 }
-                if (step.kind == TravelStep::GuestKill && item.find(":npc") != std::string::npos) {
+                if (step.kind == TravelStep::GuestKill && item.find(":unk") != std::string::npos) {
+                    step.args = "unk";  // guest_kill=ID:unk@S: HP 0 with no lethal hit logged (killrec083)
+                } else if (step.kind == TravelStep::GuestKill && item.find(":npc") != std::string::npos) {
                     step.args = "npc";  // guest_kill=ID:npc@S: HP 0 marked as a non-player's lethal hit (NW-c18f60b)
                 } else if ((step.kind == TravelStep::HostKill || step.kind == TravelStep::GuestKill) && item.find(":hp") != std::string::npos) {
                     step.args = "hp";  // host_kill=ID:hp@S: HP 0 only (the game's own death path)

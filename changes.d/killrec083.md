@@ -1,0 +1,2 @@
+### Fixed
+- **Enemies and Djura dying on their own in a party** (Nightwatch NW-c18f60b, again) an enemy or NPC that died only on a guest's own copy of the world (a fall, a burn, a script, a despawn, a shot of a fight the others do not have) is no longer put to death on everyone else's game. The party's kill record now spreads only deaths a player's hit caused. `BB_PARTY_KILL_RECORD_PLAYER_ONLY=0` brings back the 0.8.2 rule (every death except an NPC's or enemy's hit).

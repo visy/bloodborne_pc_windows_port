@@ -201,6 +201,10 @@ struct NpcKill {
 };
 std::mutex g_npc_kill_mu;
 std::map<u64, NpcKill> g_npc_kills;  // under g_npc_kill_mu
+// 0.8.3 (killrec083, NW-c18f60b): the victims whose lethal hit a PLAYER dealt (same lock): the only deaths on a game that
+// the kill record spreads. A death with no kill-log call (a fall, a burn, a script, a despawn, a bullet whose owner
+// is gone) is that game's own world's business. BB_PARTY_KILL_RECORD_PLAYER_ONLY=0: back to the 0.8.2 rule.
+std::map<u64, NpcKill> g_player_kills;  // under g_npc_kill_mu
 
 bool NpcKillEnabled() {
     static const bool on = !EnvIsZero("BB_PARTY_KILL_RECORD_NPC");
@@ -208,11 +212,20 @@ bool NpcKillEnabled() {
 }
 
 BB_COOP_SYSV void KilledByHook(u64 victim, u64 attacker, u32 x) {
-    if (victim && attacker && victim != attacker && NpcKillEnabled() && AttackerIsNpc(attacker)) {
+    if (victim && attacker && victim != attacker && NpcKillEnabled()) {
+        const bool npc = AttackerIsNpc(attacker);
         const std::int64_t t = Clock::now().time_since_epoch().count();
         std::lock_guard<std::mutex> lk(g_npc_kill_mu);
         if (g_npc_kills.size() > 1024) g_npc_kills.clear();
-        g_npc_kills[victim] = {Field<u32>(victim, 0x3b8, 0), t};
+        if (g_player_kills.size() > 1024) g_player_kills.clear();
+        const u32 key = Field<u32>(victim, 0x3b8, 0);
+        if (npc) {
+            g_npc_kills[victim] = {key, t};
+            g_player_kills.erase(victim);
+        } else {
+            g_player_kills[victim] = {key, t};
+            g_npc_kills.erase(victim);
+        }
     }
     if (victim && victim == g_local_chr.load(std::memory_order_relaxed)) {
         g_killer_chr.store(attacker);
@@ -2201,6 +2214,18 @@ void Tick(const GameSnapshot& s, party::PartyLink* link, bool host) {
 void TestNoteNpcKill(u64 chr) {
     std::lock_guard<std::mutex> lk(g_npc_kill_mu);
     g_npc_kills[chr] = {Field<u32>(chr, 0x3b8, 0), Clock::now().time_since_epoch().count()};
+}
+
+void TestNotePlayerKill(u64 chr) {
+    std::lock_guard<std::mutex> lk(g_npc_kill_mu);
+    g_player_kills[chr] = {Field<u32>(chr, 0x3b8, 0), Clock::now().time_since_epoch().count()};
+    g_npc_kills.erase(chr);
+}
+
+bool KilledByPlayer(u64 chr, u32 key) {
+    std::lock_guard<std::mutex> lk(g_npc_kill_mu);
+    const auto it = g_player_kills.find(chr);
+    return it != g_player_kills.end() && it->second.key == key;
 }
 
 bool KilledByNonPlayer(u64 chr, u32 key) {
