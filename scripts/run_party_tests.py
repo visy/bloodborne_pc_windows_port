@@ -50,6 +50,8 @@ def main(argv=None):
     failed = []
     for name in names:
         exe = build / (name + (".exe" if sys.platform == "win32" else ""))
+        if not exe.exists() and (build.parent / exe.name).exists():
+            exe = build.parent / exe.name  # a few tests link into out/, not out/gpu
         try:
             run = subprocess.run([str(exe)], capture_output=True, timeout=300)
             ok, output = run.returncode == 0, run.stdout + run.stderr
