@@ -28,6 +28,7 @@
 #include "bbport_frame_rate_logic.h"
 #include "bbport_live_refresh_logic.h"
 #include "bbport_guest_code.h"
+#include "bbport_play_time_rules.h"
 #include "bbport_settings.h"
 #include "bbport_toggles.h"
 #include "party/game_state.h"
@@ -977,6 +978,79 @@ int WindPace() {
     return Detour(site, patched_jump, sizeof(patched_jump), e) ? 1 : 0;
 }
 
+/// The play time (the save list's clock). The map step adds the frame's step to the game data's +0x94 (milliseconds):
+///   19419d6  vmulss xmm0, xmm1, [1000.0]; 19419de vcvttss2si rcx, xmm0   (xmm1: the step in seconds; the part of a
+///   millisecond is truncated, every frame)
+///   19419ed  add ecx, [rax + 0x94]; cmp ecx, 0xd693a018; mov edx, 0xd693a018   <- 17 bytes, no rip-relative operand
+/// The stub replaces ecx by the milliseconds with the part carried from the frames before (bbport_play_time_rules.h), so the
+/// clock runs at real speed above 30 FPS (4% slow at 60 and 120, 14% at 144 without). BB_PLAY_TIME=0 leaves the game's add.
+/// Ported from Nightwatch (Lantern Engine by Awaken, GPL-3.0-or-later with its section 7 additional terms; 8466f53a),
+/// modified: the detour here is this file's. The idea is droogie/bbhost's 714631a2b.
+BbPlayTime::Carry play_time_carry; // the game's step thread only
+BB_FR_SYSV std::uint32_t PlayTimeCount(float seconds, std::uint32_t game_ms) {
+    const std::uint32_t ms = BbPlayTime::FrameMs(play_time_carry, seconds, game_ms);
+    static const bool log = std::getenv("BB_PLAY_TIME_LOG") != nullptr; // diagnostics, off by default
+    if (log) {
+        using Clock = std::chrono::steady_clock;
+        static const Clock::time_point start = Clock::now();
+        static std::uint64_t ours = 0, games = 0, frames = 0, last_print = 0;
+        ours += ms;
+        games += game_ms;
+        ++frames;
+        const std::uint64_t wall = std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
+        if (wall >= last_print + 10000) {
+            last_print = wall;
+            std::printf("Play time log: wall %llu ms, counted %llu ms (the game's own would be %llu ms), %llu frames\n",
+                        (unsigned long long)wall, (unsigned long long)ours, (unsigned long long)games,
+                        (unsigned long long)frames);
+            std::fflush(stdout);
+        }
+    }
+    return ms;
+}
+bool HookPlayTime() {
+    if (EnvOff("BB_PLAY_TIME")) {
+        std::printf("Play time: the game's own count, whole milliseconds a frame (BB_PLAY_TIME=0)\n");
+        return false;
+    }
+    constexpr u64 multiply = 0x19419d6, add = 0x19419ed, thousand = 0x49280f0;
+    constexpr u8 multiply_code[] = {0xc5, 0xf2, 0x59, 0x05, 0x12, 0x67, 0xfe, 0x02, 0xc4, 0xe1, 0xfa, 0x2c, 0xc8,
+                                    0x48, 0x8d, 0x05, 0x46, 0x97, 0xbf, 0x03, 0x48, 0x8b, 0x00};
+    constexpr u8 code[] = {0x03, 0x88, 0x94, 0x00, 0x00, 0x00, 0x81, 0xf9, 0x18, 0xa0, 0x93, 0xd6,
+                           0xba, 0x18, 0xa0, 0x93, 0xd6};
+    constexpr u8 after[] = {0x0f, 0x46, 0xd1, 0x89, 0x90, 0x94, 0x00, 0x00, 0x00};
+    static_assert(multiply + sizeof(multiply_code) == add, "the add follows the multiply");
+    float one_thousand = 0.0f;
+    if (image_size < thousand + 4) return false;
+    std::memcpy(&one_thousand, reinterpret_cast<const void*>(image_base + thousand), sizeof(float));
+    if (std::memcmp(reinterpret_cast<const void*>(image_base + multiply), multiply_code, sizeof(multiply_code)) != 0 ||
+        std::memcmp(reinterpret_cast<const void*>(image_base + add + sizeof(code)), after, sizeof(after)) != 0 ||
+        one_thousand != 1000.0f) {
+        std::printf("Play time: the play time's add is not the expected code: the game's own count stays\n");
+        return false;
+    }
+    Emitter e;
+    e.Bytes({0x9c}); // pushfq
+    e.SaveVolatile();
+    e.SaveXmm();
+    e.Bytes({0x0f, 0x28, 0xc1}); // movaps xmm0, xmm1 (the step: the first float argument)
+    e.Bytes({0x89, 0xcf});       // mov edi, ecx (the game's count)
+    e.CallAbs(reinterpret_cast<const void*>(&PlayTimeCount));
+    e.Bytes({0x41, 0x89, 0x44, 0x24, 0x40}); // mov [r12 + 64], eax (the saved rcx)
+    e.RestoreXmm();
+    e.RestoreVolatile();
+    e.Bytes({0x9d}); // popfq
+    for (const u8 b : code) e.Bytes({b});
+    e.JmpAbs(image_base + add + sizeof(code));
+    if (!Detour(add, code, sizeof(code), e)) {
+        std::printf("Play time: the play time's add could not be hooked: the game's own count stays\n");
+        return false;
+    }
+    std::printf("Play time: the parts of a millisecond the game drops each frame are carried above 30 FPS, so the "
+                "clock runs at real speed (BB_PLAY_TIME=0 off)\n");
+    return true;
+}
+
 /// The bbhost fixes (both modes); `hooks`: the frame rate is the hooks'. Needs the stub page.
 void HighRateFixes(bool hooks) {
     const bool sfx = sfx_step && HookSfxStep(hooks);
@@ -1370,6 +1444,7 @@ void Install(unsigned char* image, std::uint64_t size) {
     *sfx_step = Frame30;
     StubWritable(true);
     HookSoundThread();
+    HookPlayTime();
     StubWritable(false);
     if (LiveWanted(fps, std::getenv("BB_FPS_PATCH"), BbSettings::Get().live_fps.load())) {
         live_requested = true;
