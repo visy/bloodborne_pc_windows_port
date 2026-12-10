@@ -462,6 +462,16 @@ struct CompileTimer {
                     .count());
     }
 };
+
+// BB_COMPILE_LOG=1 (off by default): names every shader module and pipeline built after start-up with the
+// reason it was not in the cache (new program, new permutation of a loaded program, pipeline key never seen).
+bool CompileLogEnabled() {
+    static const bool enabled = [] {
+        const char* env = std::getenv("BB_COMPILE_LOG");
+        return env && env[0] == '1';
+    }();
+    return enabled;
+}
 } // namespace
 
 // ---- bbport: pipeline jobs -------------------------------------------------------------------
@@ -865,6 +875,10 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
     if (is_new) {
         const auto pipeline_hash = std::hash<GraphicsPipelineKey>{}(sel.graphics_key);
         LOG_INFO(Render_Vulkan, "Compiling graphics pipeline {:#x}", pipeline_hash);
+        if (CompileLogEnabled()) {
+            std::printf("Compile log: graphics pipeline %#llx (key not in cache, built on the draw)\n",
+                        (unsigned long long)pipeline_hash);
+        }
         CompileTimer timer;
 
         GraphicsPipeline::SerializationSupport sdata{};
@@ -908,6 +922,10 @@ const ComputePipeline* PipelineCache::GetComputePipeline() {
     if (is_new) {
         const auto pipeline_hash = std::hash<ComputePipelineKey>{}(compute_key);
         LOG_INFO(Render_Vulkan, "Compiling compute pipeline {:#x}", pipeline_hash);
+        if (CompileLogEnabled()) {
+            std::printf("Compile log: compute pipeline %#llx (key not in cache, built on the draw)\n",
+                        (unsigned long long)pipeline_hash);
+        }
         CompileTimer timer;
 
         ComputePipeline::SerializationSupport sdata{};
@@ -1309,6 +1327,14 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
                                               std::vector<u32>* spv_out) {
     LOG_INFO(Render_Vulkan, "Compiling {} shader {:#x} {}", info.hw_stage, info.pgm_hash,
              perm_idx != 0 ? "(permutation)" : "");
+    if (CompileLogEnabled()) {
+        const auto found = program_cache.find(info.pgm_hash);
+        std::printf("Compile log: shader hw_stage %d hash %#llx perm %zu (%s, %zu modules held)\n",
+                    int(info.hw_stage), (unsigned long long)info.pgm_hash, perm_idx,
+                    found == program_cache.end() ? "program not in cache"
+                                                 : "permutation not in cache for a known program",
+                    found == program_cache.end() ? size_t(0) : found->second->modules.size());
+    }
     DumpShader(code, info.pgm_hash, info.hw_stage, perm_idx, "bin");
     CompileTimer timer;
 
