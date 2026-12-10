@@ -462,7 +462,7 @@ MY_PARTY_TAB = [
          "(your own dungeons, the guests' dungeons and the shipped patches/chalice_glyphs.json), then the code "
          "keyboard: typing a code still works. Pick one and the whole party enters that dungeon together. "
          "Your own setting. Default: off (bbport.ini party_glyph_list; in the game: System > Party Settings > My party: Chalice)."),
-        ("check", "chalice_glyphdb", "Community Chalice glyphs (Noxde's list)",
+        ("check", "chalice_glyphdb", "Community glyphs (Noxde)",
          "The Ritual Altar's Search by Chalice Glyph lists about 200 community glyphs (farming, equipment, blood gems, "
          "testing) to pick from, solo or as the party's host; the dungeon is made the game's own way. The list is Noxde's "
          "\"Add dungeons to Bloodborne save\" (Nexus mod 121, https://gist.github.com/Noxde/a29f699f4175bf315d9bd4baeebefb66): "
