@@ -402,7 +402,7 @@ The rule above stays: ONE path per pair at any time, the tunnel by default. This
 players who want a lower ping and accept that the other member sees their public IP.
 
 **Setting** `party_nw_direct` (bbport.ini; env `BB_PARTY_NW_DIRECT=0/1` over it), **off by default**. System menu:
-*My party: Loading*, label "Allow direct connection (lower ping, party members see your IP)"; launcher: My Party tab.
+*My party: Loading*, label "Direct link (shows IP)" (the Insert overlay: "Allow direct connection (lower ping, party members see your IP)"); launcher: My Party tab.
 Read when the party link comes up (a change applies to the next party). A password or not does not matter. The pair
 is tried only when BOTH members have it on: each sends its flag over the party link (the `nwd` event; a guest's
 message for another guest is forwarded by the host, which stamps the sender's tunnel address from the link itself).

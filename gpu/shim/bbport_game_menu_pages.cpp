@@ -1951,8 +1951,8 @@ void DefineAll() {
         "The Ritual Altar's glyph search lists the party's glyphs to pick from first. Off by default",
         "Поиск глифа у Алтаря ритуалов сначала показывает глифы группы. По умолчанию выкл.");
     own(&Values::chalice_glyphdb, "Community glyphs (Noxde)", "Глифы сообщества (Noxde)",
-        "The Ritual Altar's glyph search offers Noxde's community glyph list (fetched by the launcher). Solo or as host. Off by default",
-        "Поиск глифа у Алтаря предлагает список глифов сообщества от Noxde (его загружает лаунчер). Соло или хост. По умолчанию выкл.");
+        "Altar glyph search offers Noxde's community list (launcher fetches it). Solo or as host. Off by default",
+        "Поиск глифа у Алтаря предлагает список сообщества Noxde (грузит лаунчер). Соло или хост. По умолч. выкл.");
     own(&Values::party_guest_altar, "Ritual Altar as a guest", "Алтарь ритуалов гостем",
         "As a guest you can use the Ritual Altar in the host's Dream, with your own chalice. Off by default",
         "Гость в Сне охотника может пользоваться Алтарём ритуалов: ритуал с вашей чашей. По умолчанию выкл.");
@@ -1989,12 +1989,9 @@ void DefineAll() {
 
     // 0.8.1 (CL-4a20f7): the opt-in direct path between Nightwatch VPN members (party/party_nwdirect.h); on this page
     // with the other connection-timing choices.
-    own(&Values::party_nw_direct, "Allow direct connection (lower ping, party members see your IP)",
-        "Разрешить прямое соединение (меньше пинг, участники видят ваш IP)",
-        "Off by default. Over the Nightwatch VPN: a member who allows it too is tried directly for 3 s and used "
-        "only if clearly faster than the tunnel; members then see your public IP. Takes effect at the next party link",
-        "Выкл. по умолчанию. Через Nightwatch VPN: участник с той же настройкой проверяется напрямую 3 с и "
-        "используется, только если заметно быстрее туннеля; участники видят ваш публичный IP");
+    own(&Values::party_nw_direct, "Direct link (shows IP)", "Прямая связь (виден IP)",
+        "Off by default. NW VPN: a member who allows it too is linked directly when faster. They see your public IP",
+        "Выкл. по умолч. NW VPN: с участником с той же настройкой связь напрямую, если быстрее. Он видит ваш IP");
 
     // Nightwatch: the System item that opens the party pages' list (SystemEntries). Defined last so the
     // pages' text ids stay as they were.
