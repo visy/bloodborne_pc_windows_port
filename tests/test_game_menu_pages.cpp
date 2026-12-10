@@ -531,7 +531,7 @@ static void RulesPages() {
                       u"Guests can gather", u"Cutscenes live with host"};
     const V look = {u"No companion glow", u"Ping in the party list", u"Join/leave notices", u"Share NPC dialogue",
                     u"NPC dialogue range", u"Party discovery"};
-    const V save = {u"Share story progress", u"Share NPC quests", u"Share cutscenes, endings", u"Room for rejoin guest"};
+    const V save = {u"Share story progress", u"Share NPC quests", u"Share cutscenes, endings", u"Room for rejoin guest", u"Absolution"};
     const V shared = {u"Enemies stay dead", u"Host can gather", u"NPCs as in host's world", u"Covenants per player",
                       u"Party votes on travel", u"NPC hunters fight all"};
     const V rewards = {u"Full rewards for guests", u"Boss drops for guests", u"Insight for bosses"};
@@ -580,7 +580,7 @@ static void RulesPages() {
         assert(names(u"My party: Giving") == giving);
         assert(names(u"Party rules: Rewards") == rewards);
         assert(names(u"My party: Display") == display);
-        assert(names(u"My party: Chat & markers") == (V{u"Party chat", u"Show others' chat", u"Bloodstain marker", u"Shared map markers"}));
+        assert(names(u"My party: Chat & markers") == (V{u"Party chat", u"Show others' chat", u"Bloodstain marker", u"Shared map markers", u"Log odd vitals (host)"}));
         assert(names(u"My party: Look & notices") == look);
         assert(names(u"My party: Splitscreen") == (V{u"Splitscreen mode", u"Party messages"}));
         assert(kinds(u"My party: Splitscreen").back() == P::Kind::List);
