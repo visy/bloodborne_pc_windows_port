@@ -8341,11 +8341,13 @@ def check_sqt(v, L, d: Path):
 # Dream with the setting off and comes back: nothing is forgiven, the hostile state stays. (on) The setting on, the
 # Dream again: the hostile state goes, the recorded step is back; the party returns, the NPC stays friendly and talks
 # (Cross: its lines play). The guest's game shows the same state through the whole run (the host's world).
+# phase_ab(only, name, "talk:N") runs the same script on a row of the talk kind; no such phase is registered: the default
+# test save has no NPC of that kind standing in its map (tried 2026-12-10: the character is not placed).
 AB_ROW = "hp:1"
 AB_UNTIL = [r"0:travel step (\d+)/\1: "]
 
 
-def phase_ab(only):
+def phase_ab(only, name="ab", row=AB_ROW):
     there = "%{ab.map}"
     host = ",".join(
         ["god", "log_flag={ab.hostile}",
@@ -8362,8 +8364,8 @@ def phase_ab(only):
         + ["host_press=0x4000@3" + there + "!"] * 5               # Cross: it talks
         + ["host_press=0@8" + there + "!"])
     return dict(
-        name="ab", seconds=600, count=2, headless=0,
-        env=["BB_ABSOLUTION_TEST_ROW=" + AB_ROW, "BB_PARTY_TEST_COND_TIMEOUT=100"],
+        name=name, seconds=600, count=2, headless=0,
+        env=["BB_ABSOLUTION_TEST_ROW=" + row, "BB_PARTY_TEST_COND_TIMEOUT=100"],
         ienv=["0:BB_PARTY_DIRECTOR_TEST=" + host, "1:BB_PARTY_DIRECTOR_TEST=god,log_flag={ab.hostile}"],
         watch=["--watch", r"absolution: recorded step=abhostile@1,4",
                "--watch", r"absolution: forgiven=abforgiven@1",
@@ -8372,40 +8374,49 @@ def phase_ab(only):
     )
 
 
-def check_ab(v, L):
-    need(v, L, "ab join: the guest is in the host's world", 0, r"cooperators 0 -> 1")
-    need(v, L, "ab the game's own scripts give hit-hostile NPC states", 0,
+def check_ab(v, L, t="ab"):
+    """The guest's rows hold for both sync kinds: a range the party shares (the guest's game shows the host's state)
+    and a covenant leader's range kept per player (the guest's game keeps its own state, never hostile here)."""
+    need(v, L, t + " join: the guest is in the host's world", 0, r"cooperators 0 -> 1")
+    need(v, L, t + " the game's own scripts give hit-hostile NPC states", 0,
          r"absolution: [1-9]\d* NPC range\(s\), [1-9]\d* hit-hostile state\(s\) in this game's scripts; setting off")
-    at = need(v, L, "ab the host stands in front of the NPC", 0, r"test: host_chr \d+")
-    need(v, L, "ab before: the NPC is not hostile", 0, r"test: flags \d+=0")
-    rec = need(v, L, "ab the hits turn it hostile: the step it was at is recorded", 0,
+    at = need(v, L, t + " the host stands in front of the NPC", 0, r"test: host_chr \d+")
+    need(v, L, t + " before: the NPC is not hostile", 0, r"test: flags \d+=0")
+    rec = need(v, L, t + " the hits turn it hostile: the step it was at is recorded", 0,
                r"absolution: recorded step \d+ of range \d+-\d+ before hostile state \d+", at or 0)
-    need(v, L, "ab the hostile state is on (host)", 0, r"test: flags \d+=1", at or 0)
-    need(v, L, "ab the guest's game shows the hostile state", 1, r"test: flags \d+=1", at or 0)
-    d1 = need(v, L, "ab (off) the party wakes in the Hunter's Dream", 0, r"map .*-> m21_00", rec or 0)
-    on = need(v, L, "ab the setting is turned on in the world", 0, r"test: own_rule: absolution 0 -> 1", d1 or 0)
+    need(v, L, t + " the hostile state is on (host)", 0, r"test: flags \d+=1", at or 0)
+    need(v, L, t + " the host's hostile state is sent to the party", 0, r"Party progress: host flag \d+ = 1 \((npc_quest|covenant_outcome)\)", at or 0)
+    need(v, L, t + " the guest gets it (shown, or kept per player)", 1,
+         r"test: flags \d+=1|covenant outcome change\(s\) of the host kept out of the own save \(per player\): .*=1", at or 0)
+    d1 = need(v, L, t + " (off) the party wakes in the Hunter's Dream", 0, r"map .*-> m21_00", rec or 0)
+    on = need(v, L, t + " the setting is turned on in the world", 0, r"test: own_rule: absolution 0 -> 1", d1 or 0)
     if on:
-        none_of(v, L, "ab (off) nothing is forgiven while the setting is off", r"absolution: (forgiven|woke)", 0, on, (0, 1))
-        none_of(v, L, "ab (off) the hostile state stays through the Dream and back", r"test: flags \d+=0", rec or at or 0, on, (0,))
-    f = need(v, L, "ab (on) waking in the Dream forgives the NPC", 0,
+        none_of(v, L, t + " (off) nothing is forgiven while the setting is off", r"absolution: (forgiven|woke)", 0, on, (0, 1))
+        none_of(v, L, t + " (off) the hostile state stays through the Dream and back", r"test: flags \d+=0", rec or at or 0, on, (0,))
+    f = need(v, L, t + " (on) waking in the Dream forgives the NPC", 0,
              r"absolution: forgiven: hostile state \d+ off, step \d+ back on", on or 1e9)
     recs = L.all(0, r"absolution: recorded step (\d+) of range \d+-\d+ before hostile state (\d+)")
     fors = L.all(0, r"absolution: forgiven: hostile state (\d+) off, step (\d+) back on")
     if recs and fors:
         a = re.search(r"recorded step (\d+) .* hostile state (\d+)", recs[0][1])
         b = re.search(r"hostile state (\d+) off, step (\d+) back on", fors[0][1])
-        v.step("ab the step put back is the step it was at", bool(a and b and a.group(1) == b.group(2) and a.group(2) == b.group(1)),
+        v.step(t + " the step put back is the step it was at", bool(a and b and a.group(1) == b.group(2) and a.group(2) == b.group(1)),
                "%s / %s" % (recs[0][1][-70:], fors[0][1][-60:]))
-    v.step("ab forgiven once, recorded once (it does not turn hostile again)", len(recs) == 1 and len(fors) == 1,
+    v.step(t + " forgiven once, recorded once (it does not turn hostile again)", len(recs) == 1 and len(fors) == 1,
            "%d record(s), %d forgiving(s)" % (len(recs), len(fors)))
-    need(v, L, "ab the hostile state is off (host)", 0, r"test: flags \d+=0", f or 1e9)
-    need(v, L, "ab the guest's game shows it off too", 1, r"test: flags \d+=0", f or 1e9)
-    back = need(v, L, "ab the host stands in front of the NPC again", 0, r"test: host_chr \d+", f or 1e9)
+    need(v, L, t + " the hostile state is off (host)", 0, r"test: flags \d+=0", f or 1e9)
+    need(v, L, t + " the host's forgiving is sent to the party (state off, step back on)", 0,
+         r"Party progress: host flag \d+ = 0 \((npc_quest|covenant_outcome)\)", f or 1e9)
+    need(v, L, t + " the guest gets it (shown, or kept per player)", 1,
+         r"test: flags \d+=0|covenant outcome change\(s\) of the host kept out of the own save \(per player\): .*=0", f or 1e9)
+    gl = L.all(1, r"test: flags \d+=\d")
+    v.step(t + " the guest's game ends with the NPC not hostile", bool(gl) and gl[-1][1].rstrip().endswith("=0"), gl[-1][1][-40:] if gl else "no line")
+    back = need(v, L, t + " the host stands in front of the NPC again", 0, r"test: host_chr \d+", f or 1e9)
     talk = L.all(0, r"npc_talk: local line: talk \d+ ", back or 1e9)
-    v.step("ab the NPC talks again (its lines play)", len(talk) >= 1, "%d line(s)" % len(talk))
+    v.step(t + " the NPC talks again (its lines play)", len(talk) >= 1, "%d line(s)" % len(talk))
     if f:
-        none_of(v, L, "ab the hostile state never comes back", r"test: flags \d+=1", f, 1e9, (0, 1))
-    check_common(v, L, "ab")
+        none_of(v, L, t + " the hostile state never comes back", r"test: flags \d+=1", f, 1e9, (0, 1))
+    check_common(v, L, t)
 
 
 # Phase rr (rot080, Iosefka CL-0123fb, ~6 min, 2 players, group `rot_recovery`): ERSC parity C4, the sixth rot kind
@@ -11311,7 +11322,7 @@ GROUP_ROWS = {"guest_rest": r"^gr\d? ", "guest_rest_off": r"^gr\d?o ", "boss_lam
               "lifts": r"^lf (join|lift|guest's lift|host)", "lifts2": r"^lfx (join|lift|guest's lift|host)", "lift_apart": r"^lfa ", "lift_walk": r"^lfwc? ", "lift_walk_far": r"^lfwc?f ", "lift_walk_slow": r"^lfwc?b?s ", "lift_down": r"^lu ", "gx_ebrietas": r"^gxe ", "ladder": r"^lf (join|ladder)|^ld ", "mark": r"^mk ", "kidnap": r"^k[dg] ", "drop_far": r"^fdr ", "story_warp": r"^kw ", "fall": r"^fl ", "fall_deep": r"^fd ", "host_fall_lamp": r"^cd ", "cainhurst_scene": r"^iwn? ", "cainhurst_annalise": r"^an |^anl ", "chalamp": r"^cl ", "chalice_layers": r"^cyn? ", "chalice_guest": r"^clg ", "chalice_progress": r"^cpr ", "chalice_curse": r"^ch[cw] ", "chalice_altar": r"^cpa ", "chalice_enter": r"^ca[eo] ", "chalice_altar_guest": r"^cag ", "chalice_altar_guest_full": r"^cage ", "chalice_boss": r"^cab ", "chalice_queen": r"^ca[qw] ", "chalice_enter": r"^ca[eo] ", "chalice_altar_guest": r"^cag ", "chalice_altar_guest_full": r"^cage ", "chalice_boss": r"^cab ", "chalice_wipe": r"^clw ", "chalice_alias": r"^(cla|caa|cam|camo|camh|cas|crg) ", "elevator": r"^el ", "lifts_together": r"^lt ", "fight_load": r"^bf ", "cainhurst_lift": r"^ch ", "cainhurst_maid": r"^md ", "cloth_stall": r"^mds ", "save_load": r"^svl ", "live_fps_death": r"^lfd ", "research_lift": r"^rh ", "forbidden_lift": r"^fw ", "forbidden_lift_guest": r"^fwg ", "forbidden_lift_both": r"^fwb ", "forbidden_lift_edge": r"^fwe ", "hemwick_lift": r"^fh ", "research_solo": r"^rs ", "lamps": r"^lp ", "guest_dream": r"^gd ", "guest_dream_host": r"^gh ", "guest_lamp": r"^gm ", "join_lamp": r"^jl ", "mensis_lamp": r"^ml ", "lecture_lamp": r"^ll ", "host_lamp": r"^hlq ", "host_lamp_repair": r"^hlr ", "mensis_lamp_guest": r"^mg ", "headstone_split": r"^hs ", "headstone_dlc": r"^hsd ", "ngplus_rejoin": r"^ngj ", "amygdala": r"^amy ", "prologue_refusal": r"^pr ", "npc_lamp": r"^nl ", "frontier_fall": r"^ff ", "lunarium_key": r"^lkc? ",
               "rot": r"^rt ", "boss_rooms": r"^br ", "rom_fog": r"^rf ", "rom_jump": r"^rj ", "emissary": r"^em ", "emissary_first": r"^emf ", "boss_drops": r"^bd ", "boss_drops_off": r"^bdo ", "scene_mirror": r"^sm ", "scene_mode0": r"^ms ", "ending_flow": r"^ef ", "ngplus_ending": r"^ngp ", "moon_music": r"^mb ", "gehrman_music": r"^gb ", "moon_music_stop": r"^mbs ", "gehrman_music_stop": r"^gbs ", "dream_apart": r"^da ",
               "covenant": r"^cv(:| join| host's fixture| rule| covenant| shared| host's save| guest's save)",
-              "valtr_rune": r"^cv(:| join| rule| rune)", "covenant_talk": r"^cv[th] ", "covenant_seq": r"^cv[so] ", "covenant_runes": r"^cvr ", "covenant_measure": r"^cvm ", "covenant_chalice": r"^cvc ", "covenant_annalise": r"^cva ", "covenant_alfred": r"^cvf ", "covenant_kneel": r"^cvk ", "covenant_staff": r"^cvl ", "scurry_beasts": r"^scb ", "items_every": r"^ie ", "items_leak": r"^il ", "reward_guest_kill": r"^rw ", "reward_eye": r"^rwe ", "reward_treasure": r"^rwt ", "guest_gates": r"^gag ", "look_sync": r"^h5 ", "rot_recovery": r"^rr ", "save_quit": r"^sqt ", "absolution": r"^ab ", "give_items": r"^gv[g]? ", "give_rollback": r"^gv[rl] ", "give_netsim": r"^gvn ", "give_menu": r"^gv[ms] ", "give_items": r"^gv[g]? ", "give_rollback": r"^gv[rl] ", "give_netsim": r"^gvn ", "give_menu": r"^gv[ms] ", "give_items": r"^gv[g]? ", "give_rollback": r"^gv[rl] ", "give_netsim": r"^gvn ", "give_menu": r"^gv[ms] ", "reward_late": r"^rwl ", "shop_sync": r"^il (join|sync)", "travel_vote": r"^tv ", "npc_fights": r"^nfa? ", "npc_alfred": r"^nfa ", "npc_attack": r"^npa ", "npc_doll": r"^npd ", "pvp_revive": r"^pvd ", "pvp_full_hp": r"^pvh ", "pvp_npc": r"^pvn ", "npc_fog": r"^npf ", "npc_invader": r"^npi ", "npc_eileen": r"^nfe ", "npc_alfred_ward": r"^nfw ", "npc_hunter_nightmare": r"^nfn ", "npc_hunter_research": r"^nfr ", "npc_valtr": r"^nfv ", "npc_djura": r"^nfd ", "npc_brador": r"^nfb ", "npc_hamlet": r"^nfh ", "npc_hunter_nightmare2": r"^nfn2 ", "npc_guest_kill": r"^(nfnk|nfn2k|nfrk|nfhk) ", "echo_hold": r"^eh ", "limbo_leave": r"^bl ", "boss_darkness": r"^mw ", "moon_end_dead": r"^mbd ", "moon_end_late": r"^mbl ", "death_poison": r"^pxg? ", "seam_rejoin": r"^sj ", "outage_short": r"^ou ", "stranger_port": r"^stg ", "guest_restart": r"^gdr[dbf]? ", "guest_mesh": r"^mesh ", "vpn_mtu": r"^(oum|meshm) ", "fourp_nat": r"^fp ", "fivep": r"^fp5 ", "fivep_invader": r"^fpi5 ", "six_stage": r"^fpi?5x ", "six": r"^fpi?6 ", "six_join": r"^fp6[jk] ", "open_party": r"^oj ", "lan_only": r"^lo ", "phantom_own": r"^po ", "phantom_save": r"^pos ", "shop_repair": r"^sg ", "shop_repair2": r"^sg2 ", "shop_badge": r"^sgb ", "shop_badge_sync": r"^sgb2 ", "badge_guard": r"^sgb3 ", "badge_gate": r"^sgb4[nk]? ", "badge_own": r"^sgb5 ", "log_ips": r"^ipmr? ", "sgive_owner": r"^sgp ", "chalice_shop": r"^csh2? ", "chalice_shop3": r"^csh3 ", "chalice_insight": r"^cis ", "chalice_madman": r"^cim ", "chalice_glyph": r"^(cg[tpu]|cd[th]) ", "boss_ai": r"^ba ", "boss_dead": r"^b[hk][ :]", "boss_late": r"^hg ", "boss_guest": r"^bg ", "boss_laurence_wipe": r"^lr ", "boss_music_action": r"^lm ", "boss_host_dead_passive": r"^hdp ", "boss_host_dead_rebuilt": r"^hdr ", "boss_laurence_guest_first": r"^lrg ", "micolash": r"^mi ", "micolash_guest": r"^mig ", "boss_visible": r"^bv ", "ludwig_wipe": r"^lw ", "ludwig_refight": r"^lwf ", "ludwig_phase2": r"^lwp ", "amelia_phase": r"^amp ", "lone_ai": r"^la |^lc "}
+              "valtr_rune": r"^cv(:| join| rule| rune)", "covenant_talk": r"^cv[th] ", "covenant_seq": r"^cv[so] ", "covenant_runes": r"^cvr ", "covenant_measure": r"^cvm ", "covenant_chalice": r"^cvc ", "covenant_annalise": r"^cva ", "covenant_alfred": r"^cvf ", "covenant_kneel": r"^cvk ", "covenant_staff": r"^cvl ", "scurry_beasts": r"^scb ", "items_every": r"^ie ", "items_leak": r"^il ", "reward_guest_kill": r"^rw ", "reward_eye": r"^rwe ", "reward_treasure": r"^rwt ", "guest_gates": r"^gag ", "look_sync": r"^h5 ", "rot_recovery": r"^rr ", "save_quit": r"^sqt ", "absolution": r"^ab[ :]", "give_items": r"^gv[g]? ", "give_rollback": r"^gv[rl] ", "give_netsim": r"^gvn ", "give_menu": r"^gv[ms] ", "give_items": r"^gv[g]? ", "give_rollback": r"^gv[rl] ", "give_netsim": r"^gvn ", "give_menu": r"^gv[ms] ", "give_items": r"^gv[g]? ", "give_rollback": r"^gv[rl] ", "give_netsim": r"^gvn ", "give_menu": r"^gv[ms] ", "reward_late": r"^rwl ", "shop_sync": r"^il (join|sync)", "travel_vote": r"^tv ", "npc_fights": r"^nfa? ", "npc_alfred": r"^nfa ", "npc_attack": r"^npa ", "npc_doll": r"^npd ", "pvp_revive": r"^pvd ", "pvp_full_hp": r"^pvh ", "pvp_npc": r"^pvn ", "npc_fog": r"^npf ", "npc_invader": r"^npi ", "npc_eileen": r"^nfe ", "npc_alfred_ward": r"^nfw ", "npc_hunter_nightmare": r"^nfn ", "npc_hunter_research": r"^nfr ", "npc_valtr": r"^nfv ", "npc_djura": r"^nfd ", "npc_brador": r"^nfb ", "npc_hamlet": r"^nfh ", "npc_hunter_nightmare2": r"^nfn2 ", "npc_guest_kill": r"^(nfnk|nfn2k|nfrk|nfhk) ", "echo_hold": r"^eh ", "limbo_leave": r"^bl ", "boss_darkness": r"^mw ", "moon_end_dead": r"^mbd ", "moon_end_late": r"^mbl ", "death_poison": r"^pxg? ", "seam_rejoin": r"^sj ", "outage_short": r"^ou ", "stranger_port": r"^stg ", "guest_restart": r"^gdr[dbf]? ", "guest_mesh": r"^mesh ", "vpn_mtu": r"^(oum|meshm) ", "fourp_nat": r"^fp ", "fivep": r"^fp5 ", "fivep_invader": r"^fpi5 ", "six_stage": r"^fpi?5x ", "six": r"^fpi?6 ", "six_join": r"^fp6[jk] ", "open_party": r"^oj ", "lan_only": r"^lo ", "phantom_own": r"^po ", "phantom_save": r"^pos ", "shop_repair": r"^sg ", "shop_repair2": r"^sg2 ", "shop_badge": r"^sgb ", "shop_badge_sync": r"^sgb2 ", "badge_guard": r"^sgb3 ", "badge_gate": r"^sgb4[nk]? ", "badge_own": r"^sgb5 ", "log_ips": r"^ipmr? ", "sgive_owner": r"^sgp ", "chalice_shop": r"^csh2? ", "chalice_shop3": r"^csh3 ", "chalice_insight": r"^cis ", "chalice_madman": r"^cim ", "chalice_glyph": r"^(cg[tpu]|cd[th]) ", "boss_ai": r"^ba ", "boss_dead": r"^b[hk][ :]", "boss_late": r"^hg ", "boss_guest": r"^bg ", "boss_laurence_wipe": r"^lr ", "boss_music_action": r"^lm ", "boss_host_dead_passive": r"^hdp ", "boss_host_dead_rebuilt": r"^hdr ", "boss_laurence_guest_first": r"^lrg ", "micolash": r"^mi ", "micolash_guest": r"^mig ", "boss_visible": r"^bv ", "ludwig_wipe": r"^lw ", "ludwig_refight": r"^lwf ", "ludwig_phase2": r"^lwp ", "amelia_phase": r"^amp ", "lone_ai": r"^la |^lc "}
 
 
 # --only: the log lines that end each group's checks (instances.py --until "I:RX"); a phase with
