@@ -545,7 +545,9 @@ private:
     Common::LeastRecentlyUsedCache<u64, u64> sampler_lru_cache;
     const bool readback_linear_images;
     PageTable page_table;
-    std::mutex mutex;
+    // bbport: recursive because an image made while this cache holds it (SetBackingSamples in a
+    // copy) can run out of memory and ask this cache to release unused textures (ReclaimMemory).
+    std::recursive_mutex mutex;
     static inline std::atomic<u64> vram_short_until{0}; ///< steady seconds (NoteVramShort)
     // bbport: FindImage results for unchanged image registrations (guarded by `mutex`).
     struct FindImageCacheEntry {

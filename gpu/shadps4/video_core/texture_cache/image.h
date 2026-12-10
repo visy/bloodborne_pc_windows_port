@@ -39,6 +39,15 @@ enum ImageFlagBits : u32 {
 };
 DECLARE_ENUM_FLAG_OPERATORS(ImageFlagBits)
 
+/// bbport: asks the texture cache for device memory when an image allocation runs out of it
+/// (UniqueImage::Create): releases unused images, returns the bytes freed. Installed by the
+/// TextureCache. BB_IMAGE_OOM_RETRY=0: no reclaim and no host-visible last resort (as before).
+/// Ported by intent from Mrsuss60/bloodborne_pc_windows_port 32892b5a (GPL-2.0-or-later), fitted
+/// to bbport's reclaim rounds (reclaim_rounds.h, Supermedo 5f56ed6a).
+using ImageOomHandler = u64 (*)(void* userdata, u64 bytes);
+void SetImageOomHandler(ImageOomHandler handler, void* userdata);
+bool ImageOomRetryEnabled();
+
 struct UniqueImage {
     explicit UniqueImage() = default;
     explicit UniqueImage(vk::Device device, VmaAllocator allocator)
@@ -72,6 +81,9 @@ struct UniqueImage {
     /// driver would keep the image in system memory (the caller frees textures and tries again,
     /// then accepts over-budget memory).
     bool TryCreate(const vk::ImageCreateInfo& image_ci, bool over_budget_ok = true);
+    /// bbport: the last resort once nothing can be freed: host-visible memory (integrated GPUs
+    /// expose it for optimal images; a discrete GPU says no and this is false). BB_IMAGE_OOM_RETRY=0: false.
+    bool TryCreateHostVisible(const vk::ImageCreateInfo& image_ci);
 
     void Destroy();
 
@@ -152,6 +164,8 @@ struct Image {
 
     /// bbport: creates the Vulkan image again after allocation_failed; false while no memory.
     bool RetryAllocation(bool over_budget_ok = true);
+    /// bbport: as RetryAllocation, in host-visible memory (see UniqueImage::TryCreateHostVisible).
+    bool RetryAllocationHostVisible();
     /// bbport: the image was not made because the card's budget is full (see TryCreate).
     bool allocation_over_budget = false;
 
