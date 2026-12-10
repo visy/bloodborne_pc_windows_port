@@ -65,6 +65,26 @@ class VpnAdapters(unittest.TestCase):
         # two homes with the same router address: the VPN address tells them apart
         self.assertIs(sel([LAN2, RADMIN], "auto"), RADMIN)
 
+    def test_two_vpns_up(self):
+        """NW-04fab46: Radmin and the Nightwatch tunnel both up: Radmin is the address, the tunnel is named beside it."""
+        NW = {"name": "Ethernet 3 / TAP-Windows Adapter V9", "ip": "10.8.0.17"}
+        sec = self.L.select_vpn_secondaries
+        prim = self.L.select_vpn_adapter([LAN, NW, RADMIN], "auto")
+        self.assertIs(prim, RADMIN)
+        self.assertEqual(sec([LAN, NW, RADMIN], "auto", prim), [{"label": "Nightwatch VPN", "ip": "10.8.0.17"}])
+        self.assertEqual(sec([LAN, RADMIN], "auto", RADMIN), [])  # only one up
+        self.assertEqual(sec([LAN, NW, RADMIN], "radmin", RADMIN), [])  # an explicit choice is unchanged
+        self.assertEqual(sec([LAN, NW, RADMIN], "off", None), [])
+        self.assertEqual(sec([LAN, {"name": "Ethernet 3 / TAP-Windows Adapter V9", "ip": "10.9.0.17"}, RADMIN], "auto", RADMIN), [])
+        self.assertEqual(sec([LAN, {"name": "Ethernet 3 / TAP-Windows Adapter V9", "ip": "10.8.0.1"}, RADMIN], "auto", RADMIN), [])
+        self.assertEqual([o["label"] for o in sec([LAN, HAMACHI, RADMIN], "auto", RADMIN)], ["Hamachi"])
+        import os
+        os.environ["BB_PARTY_VPN_PICK"] = "0"
+        try:
+            self.assertEqual(sec([LAN, NW, RADMIN], "auto", RADMIN), [])
+        finally:
+            del os.environ["BB_PARTY_VPN_PICK"]
+
     def test_label(self):
         self.assertEqual(self.L.vpn_adapter_label(RADMIN), "Radmin VPN")
         self.assertEqual(self.L.vpn_adapter_label(NORD), "NordLynx")

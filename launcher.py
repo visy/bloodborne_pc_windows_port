@@ -1699,6 +1699,32 @@ def select_vpn_adapter(adapters: list, pref="auto"):
     return best
 
 
+def vpn_is_nightwatch(adapter: dict) -> bool:
+    """The Nightwatch OpenVPN tunnel: an OpenVPN-type adapter holding a tunnel player address (10.8.0.2 - 10.8.3.254)."""
+    n = str(adapter.get("name", "")).lower()
+    m = re.fullmatch(r"10\.8\.([0-3])\.(\d{1,3})", adapter.get("ip", "") or "")
+    if not m or not any(k in n for k in ("tap-windows", "openvpn", "wintun", "tun0")):
+        return False
+    return (int(m.group(1)), int(m.group(2))) not in ((0, 0), (0, 1), (3, 255)) and int(m.group(2)) <= 255
+
+
+def select_vpn_secondaries(adapters: list, pref, primary) -> list:
+    """The other VPNs that are up beside `primary` (auto only; the game's vpn_secondaries): friends on those join
+    at their own address. [{'label', 'ip'}]."""
+    if not primary or vpn_pref_normalize(pref) != "auto" or os.environ.get("BB_PARTY_VPN_PICK") == "0":
+        return []
+    out = []
+    for a in adapters:
+        ip = a.get("ip", "")
+        if a is primary or ip == primary.get("ip") or not vpn_usable_ip(ip) or vpn_adapter_offline(a, "auto"):
+            continue
+        if vpn_is_nightwatch(a):
+            out.append({"label": "Nightwatch VPN", "ip": ip})
+        elif VPN_AUTO_RANK.get(vpn_kind(a.get("name", ""), ip), -1) >= 0:
+            out.append({"label": vpn_adapter_label(a), "ip": ip})
+    return out
+
+
 def vpn_adapter_label(adapter: dict) -> str:
     kind = vpn_kind(adapter.get("name", ""), adapter.get("ip", ""))
     return kind if kind and kind != "other" else str(adapter.get("name", "")).split(" / ")[0]
@@ -5998,7 +6024,13 @@ class BloodborneLauncher(tk.Tk):
         if adapter:
             self.party_vpn_addr_var.set(host_address_text(adapter["ip"], self.party_port_var.get()))
             verb = "Hosting over" if self.party_mode() == "host" else "Hosting would use"
-            self.party_vpn_info_var.set(f"{verb} {vpn_adapter_label(adapter)}: {adapter['ip']}")
+            info = f"{verb} {vpn_adapter_label(adapter)}: {adapter['ip']}"
+            others = select_vpn_secondaries(self.vpn_adapters, pref, adapter)
+            if others:  # NW-04fab46: two VPNs up: say so, friends on the other join at its own address
+                port = self.party_port_var.get()
+                info += ("\nTwo VPNs are up. Friends on " + ", ".join(
+                    f"{o['label']} join at {host_address_text(o['ip'], port)}" for o in others) + ".")
+            self.party_vpn_info_var.set(info)
         else:
             self.party_vpn_addr_var.set("")
             offline = [vpn_adapter_label(a) for a in self.vpn_adapters

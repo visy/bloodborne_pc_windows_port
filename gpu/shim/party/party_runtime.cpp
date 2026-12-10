@@ -2334,12 +2334,31 @@ void start_host(LinkConfig cfg) {
                 }
             }).detach();
         }
+        // 0.8.3 (NW-04fab46): two VPNs up: the overlay shows both addresses so the conflict is visible.
+        std::string net_text = adv;
+        if (!lb) {
+            if (const std::string sec = bbnet::vpn_secondary_in_use(); !sec.empty()) {
+                const std::string prim = bbnet::vpn_in_use();
+                auto fmt = [&](const std::string& pair) {
+                    const auto bar = pair.find('|');
+                    return bar == std::string::npos ? pair : pair.substr(0, bar) + " " + pair.substr(bar + 1) + ":" + std::to_string(port);
+                };
+                std::string others;
+                for (std::size_t b = 0; b <= sec.size();) {
+                    const std::size_t e = std::min(sec.find(';', b), sec.size());
+                    if (e > b) others += (others.empty() ? "" : ", ") + fmt(sec.substr(b, e - b));
+                    b = e + 1;
+                }
+                net_text = "two VPNs up: hosting over " + fmt(prim) + "; friends on the other join at " + others + ". " + adv;
+                plog("two VPNs up: hosting over %s; friends on the other VPN join at %s", fmt(prim).c_str(), others.c_str());
+            }
+        }
         {
             std::lock_guard<std::mutex> lk(r.mu);
-            r.st.network = adv;
+            r.st.network = net_text;
         }
-        netroute::HostNetworkLine(adv);
-        bridge::OnNetwork(adv);
+        netroute::HostNetworkLine(net_text);
+        bridge::OnNetwork(net_text);
         g_nat_announced.store(1);
         if (rdv_on) {
             {
