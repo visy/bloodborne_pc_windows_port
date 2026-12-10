@@ -462,7 +462,7 @@ MY_PARTY_TAB = [
          "(your own dungeons, the guests' dungeons and the shipped patches/chalice_glyphs.json), then the code "
          "keyboard: typing a code still works. Pick one and the whole party enters that dungeon together. "
          "Your own setting. Default: off (bbport.ini party_glyph_list; in the game: System > Party Settings > My party: Chalice)."),
-        ("check", "chalice_glyphdb", "Community glyphs (Noxde)",
+        ("check", "chalice_glyphdb", "Community Chalice glyphs (Noxde's list)",
          "The Ritual Altar's Search by Chalice Glyph lists about 200 community glyphs (farming, equipment, blood gems, "
          "testing) to pick from, solo or as the party's host; the dungeon is made the game's own way. The list is Noxde's "
          "\"Add dungeons to Bloodborne save\" (Nexus mod 121, https://gist.github.com/Noxde/a29f699f4175bf315d9bd4baeebefb66): "
@@ -532,7 +532,7 @@ MY_PARTY_TAB = [
          "A spot you mark on the in-game map (right click, R3 or P) shows on every companion's map, and theirs "
          "on yours. Needs the in-game map. Also in the game: System > Party Settings > My party: Chat & markers. Default: off "
          "(bbport.ini party_map_marks)."),
-        ("check", "party_cheat_watch", "Log odd vitals (host)",
+        ("check", "party_cheat_watch", "Log suspicious party vitals (host)",
          "When you host: your log names a member whose level, max HP or max stamina no unmodified game shows (the "
          "player's name is in the line, and the logs you share). Report only: nobody is refused, kicked or banned. "
          "Also in the game: System > Party Settings > My party: Chat & markers. Default: off (bbport.ini party_cheat_watch)."),
