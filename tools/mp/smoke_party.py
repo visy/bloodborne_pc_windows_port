@@ -4436,7 +4436,8 @@ def check_hlq(v, L, d: Path):
     lit = need(v, L, "hlq the guest lights the Nightmare Church lamp", 1,
                r"lamp: the guest lit a lamp of the host's world \(overlay:.*%s" % HLQ_LAMP[1][2])
     got = need(v, L, "hlq the host lights it in its world: all of the lamp's flags", 0,
-               r"lamp: slot \d+ lit a lamp in the host's world: set .*%s" % HLQ_LAMP[1][0], lit or 0)
+               r"lamp: slot \d+ lit a lamp in the host's world: set .*%s" % HLQ_LAMP[1][0],
+               max((lit or 0) - 2.0, 0))  # host and guest logs may disagree by a few ms
     none_of(v, L, "hlq no flag of the lamp was not written", r"lamp: slot \d+ lit a lamp in the host's world: .*NOT written",
             insts=(0,))
     need(v, L, "hlq the host saves it", 0, r"save requested \(.*a lamp a guest lit in the host's world", lit or 0)
@@ -14016,11 +14017,14 @@ def check_chc(v, L, wipe=False):
 
     def rows(i, after=0.0):
         out = []
-        for _t, line in L.all(i, rx, after):
+        for t, line in L.all(i, rx, after):
             m = re.search(rx, line)
             if m and m.group(3).lower().startswith("0x1d") and int(m.group(2)) > 0:
-                out.append(m)
-        return out
+                out.append((t, m))
+        # the dungeon's event script puts the curse on about 2 s after the map loads; the first
+        # samples can predate it, so "at first" is the first sample 4 s or more into the dungeon
+        settled = [m for t, m in out if t >= out[0][0] + 4.0] if out else []
+        return settled or [m for _t, m in out]
 
     h, g = rows(0), rows(1, join or 0)
     v.step("chc host: logged its max HP in the dungeon", bool(h), "%d lines" % len(h))
