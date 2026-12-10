@@ -1,3 +1,0 @@
-### Fixed
-
-- **Frame generation drew the character's face twice when running toward the camera** (issue #42) with DLSS or FSR frame generation the face looked doubled or smeared in the generated frames while the rest of the body was sharp. The face skin and the eyes had no motion vectors of their own (the face's few bones only carry the expression, so the renderer took a moving head for a still one) and were interpolated as if they were part of the ground. Faces, and weapons and other rigid parts carried by a bone, now get their own vectors. `BB_OBJECT_MOTION_FACE=0` restores the old behaviour. Needs *Object motion vectors* on (the launcher's default).

@@ -1,3 +1,0 @@
-### Fixed
-
-- **A rare crash right after a loading screen in a party** (found by the release smoke; crash at `0x18562dc`) the game's face builder thread could still be working on a character's face while that character's body parts were being rebuilt or removed, and then read data that was already gone. It happened to a host just after a lamp travel, while the other players' characters were appearing. Removing a face job now waits for the face builder, as the game already does for its other kind of face job, and a face job whose data is gone is skipped. `BB_FACEGEN_LOCK=0` / `BB_FACEGEN_GUARD=0` restore the old behaviour.

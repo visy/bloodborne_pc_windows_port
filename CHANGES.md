@@ -2,6 +2,149 @@
 
 This document details the optimizations, fixes, and refactoring applied to ensure stability, smooth frame pacing, low CPU utilization, and clear diagnostics on 4-core / 4-thread systems (such as the Intel Core i5-4590, 14 GB DDR3, GTX 1650 4 GB) while dynamically adapting to other hardware configurations (AMD GPUs, hybrid P/E CPUs, variable RAM/VRAM, and audio configurations). It also documents features and stability improvements ported from Linux upstream 0.3.
 
+## 0.8.3 (2026-12-10)
+
+### Added
+
+- **Absolution: calm an NPC you hit by accident** (player request, absol083) Bloodborne has no way to make a friendly
+  NPC forgive you once your hits turned it hostile. With the new setting *Absolution* on (*System -> Party Settings ->
+  My party: Your save*, the launcher's My Party tab, `bbport.ini` `absolution`, off by default) such an NPC goes back to
+  exactly the quest step it was at the next time you wake in the Hunter's Dream (return there from any lamp); on your
+  next visit it is friendly and talks again. It costs nothing. It works in single player and in a party: each player's
+  own world is forgiven by its own setting, and a host's forgiving reaches the saves of guests that follow the host's
+  NPC quests. It never revives a dead NPC and never undoes a story turn: an NPC the story made hostile stays hostile.
+  Only NPCs that turn hostile on this version or later can be forgiven (the game forgets the earlier quest step when
+  an NPC turns; bbport now remembers it in your save, whatever the setting says).
+- **Host option: log a member whose vitals no unmodified game shows** (CLS_AMG) *Log odd vitals (host)*
+  (System > Party Settings > My party: Chat & markers, launcher My Party tab, `party_cheat_watch`, off by default; env
+  `BB_PARTY_CHEAT_WATCH=1`). When on, the host's log notes once per kind and member a Blood Echoes level over 544, a max
+  HP over 5000 or a max stamina over 2000 as `party link: cheat watch (suspected|likely) ...`. The member's name is in that
+  line. Report only: nobody is refused, kicked or banned. The limits follow the Yharnam Together team's cheat watch
+  (shadNet, GPL-2.0-or-later), cut down to what a peer-to-peer host receives.
+- **Co-op check** (CLS_AMG) `scripts/coop_check.py` checks the game files, the patches against the co-op hooks, the
+  party save and the party port before a session, and prints a one-line fingerprint two players can compare to see
+  what differs (`--compare`) before they launch. It only reads.
+  With a party mode set, the launcher also logs these lines when PLAY is pressed (log only, it never stops a start).
+- **For developers** (CLS_AMG, relgate083) coverage-guided party fuzzing (libFuzzer with AddressSanitizer and UBSan for the parsers of other players' data, including a `party-fuzz b2ops` target for B2 peer events; it builds with clang on Windows, and saved crash inputs are replayed by the security test); `scripts/run_party_tests.py` and `scripts/fuzz_party.py` run every party unit test and fuzz target; a co-op hook site table lists the party layer's hooks and patches with their offsets and original bytes, checked by a test against the game's executable, and the launcher's patch build warns when an enabled patch writes over a hook the co-op needs; `build_release.py` builds and runs every native unit test and stops the release when one fails (`--skip-native-tests`); the support-report receiver reads a report before refusing it, so the sender gets the answer instead of a connection reset. Nothing changes in what players install.
+- **Opt-in report upload** (CLS_AMG) with `report_upload_url` set in `launcher_settings.json` (no default address, https
+  only), the launcher offers to send a support bundle and asks every time. The question says what is in it: the logs
+  still hold the names of the players in your parties and your character names, and `info.txt` your hardware and Windows
+  version; passwords, party codes, addresses and your Windows user name are removed. `scripts/report_receiver.py`
+  receives the reports; it checks every upload is a sane zip and, with `--trusted-proxy`, counts its hourly limit per
+  sender behind a web server.
+- **Loading log for a stuck loading screen** (launcher *Diagnostics > Loading log (stuck loading screen)*, off by default, `BB_LOAD_TRACE=1`): when a loading screen stays up for 40 seconds (`BB_LOAD_WATCH_S`), the log gets a report of what the load is waiting for (the game's load step, the file loader and unpacking threads, the world blocks and map parts not ready, the files it keeps opening). If a warp never finishes loading, turn it on, repeat the warp and send the log.
+
+### Changed
+
+- **Lower input lag in the 30 / 60 / 90 FPS presets** (Supermedo/bloodborne_pc 00092ba6, re-done for this presenter; pace083) these presets flipped a finished frame on the next vblank tick with up to two frames waiting, and the low-latency gate had no frame limit to work with there. With *Low-latency frame pacing* on (the default) the preset's rate (vblank rate over the flip rate) is now the presenter's frame limit: a finished frame is flipped at once at its slot and the gate keeps the game from queueing ahead. The present thread also runs at a higher priority on Windows, and precise sleeps spin from a margin that follows how late the timer wakes. Switches: `BB_VBLANK_LIMIT=0` (flips on vblank ticks as before), `BB_PRESENT_PRIORITY=0`, `BB_SLEEP_MARGIN=0`.
+- **Fewer GPU passes** (Nightwatch / vladtepes22 82cd30aa, Lantern Engine by Awaken) draws with nothing to draw into and no other effect (the game's vertex-only full-screen triangle, about 15 passes a frame) are no longer recorded. Switch: `BB_SKIP_EMPTY_DRAWS=0`. The frame stats line (`BB_FRAME_STATS=1`) shows how many were skipped per frame.
+- **Fewer shader builds and upload stalls in play** (Supermedo/bloodborne_pc 4c59e630, preload083) The pipelines
+  that carry object motion (the temporal upscalers) took the session's buffer addresses as constants inside the
+  shader, so they were never kept in the shader cache and were built again at every start. They now take the
+  addresses when the pipeline is made, so the start-up precompile preloads them; every cached variant of a loaded
+  shader is loaded too, instead of being translated at the first draw that needs it (a burst of builds right after a
+  load). On graphics cards with 7 GB of video memory or more (and 8 GB of RAM or more) the upload and scratch memory
+  is also made at start-up, not while you play. The shader cache is rebuilt once at the first start. Switches (all
+  on by default): `BB_MOTION_PRELOAD=0`, `BB_FILL_PERMUTATIONS=0`, `BB_STAGING_PREWARM=0`.
+- **Joining from the LAN / VPN game list adopts the host's start-up rules** (vladtepes22) Guests use lamps, Hunter's
+  Mark, Full rewards, Insight for bosses, Party starts and Key items for every player now travel with the LAN discovery
+  announcement and the Nightwatch VPN lobby list, so a guest that joins from a list starts with the host's values for
+  that launch instead of being refused and restarting. A join by party code still gets the refusal, which now names
+  each differing rule.
+- **Key items for every player must match the host** (vladtepes22) it was refused before as an unnamed "party patches
+  differ"; the refusal now names it.
+- **Texture quality "Auto" now halves textures on 4 GB cards too** (small-VRAM FPS reports) Auto used to step down only at 3 GB of video memory or less, so the 3.16 GB, 3.87 GB and 4 GB cards of the reports kept full textures, filled their video memory in busy areas and the driver moved the rest into system memory (6-45 FPS until the next reload). Auto now halves up to 4.25 GB; a fixed Full / Half / Quarter choice is unchanged. `BB_AUTO_HALF_MAX_MB=3072` gives the old limit back.
+
+### Fixed
+
+- **B2 peer events checked their direction one op at a time** (CLS_AMG) only the kidnap and NG ops were refused when
+  they came from the wrong side. The op a body is, and who may send it, are now one table (`party_b2_ops.h`) with a
+  test; an op only a guest sends is dropped (and logged) when it comes from the host's slot, one only the host sends
+  when it comes from a guest's. The slot is the link's own, not the game's session role. Nothing a real session sends
+  changes. `BB_PARTY_B2_ROLES=0` turns the check off.
+- **Ebrietas's water and rock effects went erratic at high frame rates** (#39) the Live FPS clock (the default since 0.8.0) handed the game's effects the frame's own length as their step, while the effects are tuned for whole 1/60 s steps (bbhost 6f735f4 found the same: Ebrietas's effects and her endless rock spawns above 60 FPS); only the older frame-rate-hooks mode had the fix, so uncapped or at 90 FPS the splashes and debris went wild after a minute or so of the fight. The effects now step in whole 1/60 s in the Live clock too, with the remainder carried to the next frame. `BB_SFX_QUANT=0` restores the 0.8.2 behaviour.
+- **A rare crash right after a loading screen in a party** (found by the release smoke; crash at `0x18562dc`) the game's face builder thread could still be working on a character's face while that character's body parts were being rebuilt or removed, and then read data that was already gone. It happened to a host just after a lamp travel, while the other players' characters were appearing. Removing a face job now waits for the face builder, as the game already does for its other kind of face job, and a face job whose data is gone is skipped. `BB_FACEGEN_LOCK=0` / `BB_FACEGEN_GUARD=0` restore the old behaviour.
+- **Device lost and crashes in loads** (Nightwatch / vladtepes22 0be48e30, 04938567, 3e12fcf8, b615c639; Supermedo d259c2f59) a texture view is now kept inside the image it was resolved to, the view memo no longer hands out the view of a freed image whose slot was reused, and a colour texture sitting at a depth buffer's stencil address is no longer sampled through the depth image. These made the GPU read past an image after a death or a lamp trip. Switches: `BB_VIEW_CLAMP=0`, `BB_VIEW_MEMO_UID=0`, `BB_DEPTH_REDIRECT_FORMAT=0`.
+- **Three game crashes guarded** (Nightwatch / vladtepes22 8f108d99, 8396b810, e348e87d; Supermedo 1a4ba07ad, f1999924d) a menu mesh fill into a buffer with no memory (guests at the host's lamp trip), an NPC talk target the game cannot find, and an online event without data after a timed out server request now skip that one step instead of crashing. Switches: `BB_SF_MESH_GUARD=0`, `BB_NPC_TALK_GUARD=0`, `BB_EVENT_DATA_GUARD=0`.
+- **Pipeline cache save** (Nightwatch / vladtepes22 a263a7dd, Supermedo 7d6d64ef) the disk write of the driver pipeline cache no longer happens under the cache lock, and a machine out of memory skips that save instead of crashing in it (a small card with a 20 GB commit limit). `BB_DRIVER_CACHE_LOCK=0` writes under the lock again.
+- **Frame generation drew the character's face twice when running toward the camera** (issue #42) with DLSS or FSR frame generation the face looked doubled or smeared in the generated frames while the rest of the body was sharp. The face skin and the eyes had no motion vectors of their own (the face's few bones only carry the expression, so the renderer took a moving head for a still one) and were interpolated as if they were part of the ground. Faces, and weapons and other rigid parts carried by a bone, now get their own vectors. `BB_OBJECT_MOTION_FACE=0` restores the old behaviour. Needs *Object motion vectors* on (the launcher's default).
+- **Strangers could send the game datagrams** (CLS_AMG) the party port now hands game datagrams to the game only
+  from players in the party: the host's roster, the host a guest joined, and the peers the game registers. Others
+  are dropped, counted and named once a minute in the log. `BB_PARTY_GAME_ADMIT=0` turns it off (diagnosis only).
+- **Invaders refused by level at the title screen** (vladtepes22) a player who connected from the title was judged by
+  the title's placeholder level (10) and refused by a high-level host before picking a character. The level is now
+  only sent once a character is loaded; the in-world level check still holds the host's range.
+- **Enemies and Djura dying on their own in a party** (Nightwatch NW-c18f60b, again) an enemy or NPC that died only on a guest's own copy of the world (a fall, a burn, a script, a despawn, a shot of a fight the others do not have) is no longer put to death on everyone else's game. The party's kill record now spreads only deaths a player's hit caused. `BB_PARTY_KILL_RECORD_PLAYER_ONLY=0` brings back the 0.8.2 rule (every death except an NPC's or enemy's hit).
+- **Launcher settings cut off at high Windows display scaling** (#41) a settings tab taller than the window now
+  scrolls (scrollbar and mouse wheel) instead of hiding its lower options; the scrollbar only shows when needed.
+- **Compute shaders that share memory between invocations no longer treat size-1 workgroup dimensions as divergent** (Nightwatch 4fc6937c, upstream shadPS4 08225c2b3 via Supermedo 1a4ba07ad) a branch on the local invocation id of a workgroup dimension of size 1 is the same for every invocation, so the shader translator no longer moves the memory barriers out of it as if the invocations took different paths. The shader cache is rebuilt once at the first start (it already is for this version). No switch: the translation of a shader would no longer match its cached copy.
+- **A full video memory on a new image no longer ends the game at once** (Mrsuss60 32892b5a) an image that finds no memory anywhere (upscaler and post-process targets, multisample copies, not only the game's own textures) now makes the texture cache release unused textures, round by round, and tries again; as a last resort the image is made in host-visible memory where the card allows it (integrated graphics), and the crash message names the image size and format. `BB_IMAGE_OOM_RETRY=0` restores the old behaviour.
+- **A party link frame could be 16 MiB whatever it was** (CLS_AMG) a ping, an ack, a roster or a vitals frame from a peer
+  was allowed as much as an event. Each frame type now has its own bound (a ping 64 bytes, a roster 16 KiB, a command
+  256 KiB, an RPC 4 MiB); events and progress keep 16 MiB. A frame over its bound drops the connection as a bad length does. `BB_PARTY_FRAME_LIMITS=0` turns the new bounds off.
+- **A network address at the end of a log line printed in pieces could reach the log unmasked** the log drain wrote out an unfinished last line as soon as it went idle, so an address split across two writes ("10." then "8.0.2") was masked in halves and went out whole. An unfinished line now waits 30 ms for the rest before it is written, and the exit flush still waits for it.
+- **A dead player no longer gets up in the middle of Ludwig's second-phase scene** (Iosefka NW-6755437: a friend died in the first phase, the other carried the fight into the second, and the dead one respawned after the cutscene) the scene hides his first health bar and shows the second a few seconds later, and that gap was taken for his death: the dead host got up in the arena (a dead guest went to the lamp) while Ludwig was still alive. A health bar the game hides for a phase change now keeps the dead player in the fight's limbo (spectating) for up to 30 s until the next bar shows, and they get up only after his real defeat. `BB_PARTY_BOSS_PHASE_HOLD=0` switches it off.
+- **A name was enough to take a kept player's slot** (CLS_AMG) a joiner with no resume token took the slot of a
+  member whose connection was gone just by using that member's name. Now only from the address that member last
+  connected from (or, for a slot restored after a host restart, from anywhere). Anyone else gets "the name is
+  already in the party".
+- **A kicked player could rename and come back** (CLS_AMG) a kick now also bans the member's resume token and,
+  when it is a public IPv4 address (not LAN, loopback, CGNAT or VPN), its address, for the rest of the session. That
+  address ban reaches everybody behind the same public address (a household), and a guest whose public address changed
+  while it was away must wait for its slot to time out before the name is free again. `BB_PARTY_MEMBER_IDENTITY=0` turns
+  both changes off.
+- **The Moon Presence's ending is reachable when the host falls in the same moment she does** (NW-caceb74). When the host's death
+  was taken within seconds of the guests' killing blow, the game had no boss fight left to count it in, so the host was put
+  up at its lamp instead of where it fell; the arena's fog wall (the boss room's wall, which the game takes down only on a
+  load) then stood between the host and the tree, the ending never started and neither player could go back. Such a death
+  now counts as one in the fight: the host waits until the defeat is saved and gets up in the arena, where the ending starts
+  as usual. `BB_PARTY_HOST_DEATH_AFTER_KILL=0` switches the fix off (testing).
+- **A guest's own save keeps its own quest progress** (NW-79470ce) while summoned in a friend's world: the host's NPC
+  quest steps used to be written over the guest's own NPC states (and could be saved by a quit to desktop or a window
+  close), so NPCs seemed gone from the chapel. Now the guest's own NPC states stay in its save (the friend's world still
+  shows the friend's), anything else that takes an own flag away while summoned is put back, and an NPC the guest had
+  not met still follows the host. Off: `BB_PARTY_GUEST_KEEP_OWN=0`.
+- **A guest's copy of the host's world no longer comes up empty after a warp during a re-join** (NW-3f9e317): the host's
+  world is copied into the guest's game again once the map load has finished (doors, bosses, beasts as the host has them).
+  Off: `BB_PARTY_MIRROR_AFTER_LOAD=0`.
+- **Host scenes of play mode 0 missing on a guest** (NW-255f09d: after the Orphan of Kos and Mergo's Wet Nurse; reported for Maria and Gehrman too) a guest that had seen a scene before (NG+, a lost fight) was given no live copy of the host's scene when the host replayed it, and its own copy of the scene's event was skipped as "already mirrored": the host held for its cutscene while the guest kept control and never saw it. Only the later-Snatcher-grab waking scene is such an offer now; every other host scene mirrors live. `BB_PARTY_STORY_OFFER_ALL=1` brings the old rule back.
+- **Guest never joins after the direct summon** (vladtepes22, NW-dc104e5, NW-ffb869b) a guest whose own world had
+  the area boss of the region it stands in killed (a played save ringing from a cleared area) took the host's room and
+  then dropped it: no join, the bell rang in a loop. The game's summon pickup kept the area-boss rule that "Party:
+  Bells after boss defeated" lifts elsewhere; it is lifted there too. The guest's game is also put in its bell wait
+  mode for the handover (a game that never set it took the room without joining).
+- **Older save backups kept** (Nightwatch cc3ceef8, modified) the save backups and party session snapshots also keep the last copy of each of the 14 most recent days played, so progress lost one day and noticed the next can still be restored (`BB_SAVE_BACKUP_DAYS`, 0 = off).
+- **Play time at real speed above 30 FPS** (Nightwatch 8466f53a, droogie/bbhost 714631a2b, modified) the save list's play time clock kept only whole milliseconds of every frame, so it ran 4% slow at 60 and 120 FPS and 14% at 144; the dropped part is carried to the next frame now (at 30 FPS the game's own count stays). `BB_PLAY_TIME=0` turns it off.
+- **A failed GPU submit says why and stops** (Nightwatch e2351f33, modified) when the graphics driver refuses work (out of video or system memory, not only a lost device), the game now names the result in the log and stops instead of hanging with nothing logged. `BB_SUBMIT_FAIL_STOP=0` goes back to stopping on a lost device only.
+- **The game follows the controller that gets input** (Supermedo/bloodborne_pc ec6f5b3c, modified) a virtual controller listed first (DS4Windows, ViGEm, Steam) no longer leaves the game without input: every listed controller is kept open and the game switches to the one that gets a button press or a stick push (the log says `gamepad switched to ...`). Choosing a controller in the launcher still wins. `BB_PAD_FOLLOW=0` keeps the first controller.
+- **A host with Radmin and the Nightwatch VPN both connected no longer locks out one of the two groups of friends**
+  (NW-04fab46). With *Host over a VPN* on Auto the game used to take the Nightwatch tunnel whenever it was up and
+  switch to tunnel-only mode, so friends on Radmin (and on the Internet code) could not join. Now the tunnel is the
+  chosen address only when it is the only VPN up. With another VPN up too, that one stays the address in the codes and
+  the Nightwatch tunnel address is shown beside it in the game log, the in-game Network line and the launcher's VPN
+  row, so friends on the tunnel paste that address and everyone can land. A VPN that is installed but not connected is
+  still ignored, and choosing a VPN by name or Off is unchanged. `BB_PARTY_VPN_PICK=0` brings back the old choice.
+  See docs/party/nightwatch_vpn.md.
+- **Video memory stayed full on 3-4 GB cards because the texture cleanup watched the wrong size** (small-VRAM FPS reports) on cards up to 4 GB the cleanup took its limits from the card's total memory, but the driver only lets the game keep 2.6-3.4 GB of it (the system and desktop hold the rest), so old textures were only freed after the driver had already moved memory to system memory. The limits now come from what the driver gives the game at that moment. `BB_GC_LOW_HEAP=1` restores the old limits.
+- **A new texture on a full card went to system memory instead of replacing an unused one** (small-VRAM FPS reports) when the card's budget was full the driver quietly placed the new texture in system memory, where the GPU read it over the PCIe bus every frame. Unused textures are now freed first and the texture is made in video memory; only when nothing can be freed does it go past the budget as before. `BB_VRAM_RECLAIM=0` restores the old behaviour.
+- **Mergo's Wet Nurse: the darkness phase in a party** (player report, wetnurse083) Her darkness is a short hit
+  around her that marks each hunter it reaches, and the game reads that mark on its own player to tell her to fight
+  as she does in the dark. When the hit reached some hunters and not others (most easily: the host dead and waiting
+  for the fight to end, or a hunter out of its reach), the games disagreed and told her to enter and leave the
+  darkness several times a second for as long as it lasted, so the phase did not play as it does alone, and the
+  arena was dark on one screen and lit on another. The mark is now shared in the party: when her hit marks one
+  hunter in the fight, every other game in the fight marks its own hunter at once, so the darkness starts and ends
+  for everyone together and she fights as in single player. The same holds for any other boss whose script works
+  this way (it is found from the running script). `BB_PARTY_FIGHT_FX=0` turns the sharing off.
+- **Mergo's Wet Nurse: the darkness for a hunter who comes in, or gets up, while it is on** (wetnurse083b) The shared
+  darkness was passed on only at the moment her hit marked a hunter, so a hunter who joined, got up or came through
+  the fog while it was already on was left bright, and the games went back to telling her to enter and leave the
+  darkness several times a second until her next hit. The hunter whose own hit marked them now repeats the state
+  every few seconds while it lasts, so a late member takes it within seconds, and when the original runs out the
+  copies are taken off at the same time instead of lingering for their own full length. A hunter who already has it
+  ignores the repeat, and a copy never repeats, so the games do not keep sending to each other. `BB_PARTY_FIGHT_FX=0`
+  still turns the sharing off.
+
 ## 0.8.2 (2026-11-16)
 
 ### Added
