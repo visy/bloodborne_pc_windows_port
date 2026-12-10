@@ -24,6 +24,13 @@ int runtime_memory_region(uintptr_t, uintptr_t*, uintptr_t*, int*) { std::abort(
 void runtime_memory_set_gpu_hooks(void (*)(uintptr_t, uint64_t),
     void (*)(uintptr_t, uint64_t), void (*)(uintptr_t, uint64_t)) { std::abort(); }
 void runtime_thread_attach_host(const char*) {}
+void runtime_win_set_thread_name(const char*) {}  // bbport_load_trace / bbport_parts_budget name their pollers
+void runtime_exitguard_begin(int) {}  // bbgpu.cpp BbHardExit arms the exit watchdog
+void runtime_exitguard_test_hang(void) {}
+void runtime_file_io_stats(uint64_t* opens, uint64_t* reads, uint64_t* bytes, uint64_t* read_ns) {  // bbport_load_trace
+    *opens = 0; *reads = 0; *bytes = 0; *read_ns = 0;
+}
+int (*runtime_file_redirect)(const char*, char*, size_t) = nullptr;  // bbport_zstd_files hooks it
 int runtime_win_thread_name(uint32_t, char*, size_t) { return -1; }  // party_fourp A7 logs
 void runtime_pad_director_mask(uint32_t) {}  // party_director.cpp holds the title Cross back
 void runtime_guest_mutex_release(void**) {}  // bbport_stability.cpp gives a held guest mutex back (no guest here)
