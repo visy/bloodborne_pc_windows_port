@@ -75,9 +75,11 @@ void RegisterPipelineData(const ComputePipelineKey& key,
 
 void RegisterPipelineData(const GraphicsPipelineKey& key, u64 hash,
                           GraphicsPipeline::SerializationSupport& sdata) {
-    // Motion vector pipelines are rebuilt every session (LoadShaderMeta never loads their
-    // vertex stage), so a saved key could only fail at the next warm-up (Vorshim92, 837a90b).
-    if (!Storage::DataBase::Instance().IsOpened() || key.motion_vectors) {
+    // Motion vector pipelines are saved only while their shaders can be preloaded (the buffer
+    // addresses are specialization constants); otherwise a saved key could only fail at the
+    // next warm-up (Vorshim92, 837a90b).
+    if (!Storage::DataBase::Instance().IsOpened() ||
+        (key.motion_vectors && !Shader::MotionVectors::PreloadEnabled())) {
         return;
     }
 
@@ -163,9 +165,12 @@ bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
     spec.Deserialize(ar);
     info.Deserialize(ar);
 
-    // Motion vertex shaders embed session-local buffer device addresses. They must be
-    // recompiled for the current allocation, never loaded from a previous process.
-    if (info.hw_stage == Shader::HwStage::Vertex && spec.runtime_info.hw.vs.motion_vectors) {
+    // Motion vertex shaders get the session's buffer device addresses as specialization
+    // constants when the pipeline is made (ported from Supermedo/bloodborne_pc 4c59e630), so they
+    // load like any other once the motion buffers exist (the startup precompile runs after the
+    // rasterizer made them); without them (object motion off) they are never loaded.
+    if (info.hw_stage == Shader::HwStage::Vertex && spec.runtime_info.hw.vs.motion_vectors &&
+        !Shader::MotionVectors::PreloadEnabled()) {
         return false;
     }
 
@@ -303,7 +308,9 @@ bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
     // 8-attachment motion key with plain shaders. The AMD driver refused some of these
     // (ErrorUnknown: the startup crash), and the ones it accepted were registered under the
     // motion key without motion output. Built at first use instead, like the vertex shaders.
-    if (sel.graphics_key.motion_vectors) {
+    // Now (spec constants, see LoadShaderMeta) they are preloaded when the motion buffers exist,
+    // and every stage must agree with the key (below).
+    if (sel.graphics_key.motion_vectors && !Shader::MotionVectors::PreloadEnabled()) {
         return false;
     }
 
@@ -340,7 +347,7 @@ bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
 
         Serialization::Archive meta_ar{std::move(meta_blob)};
 
-        if (!LoadPipelineStage(meta_ar, stage_idx)) {
+        if (!LoadPipelineStage(meta_ar, stage_idx, sel.graphics_key.motion_vectors != 0)) {
             return false;
         }
     }
@@ -374,13 +381,25 @@ bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
     return true;
 }
 
-bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) {
+bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage,
+                                      int want_motion) {
     auto program = std::make_unique<Program>();
     Shader::StageSpecialization spec{};
     spec.info = &program->info;
     size_t perm_idx{};
     if (!LoadShaderMeta(ar, program->info, sel.fetch_shader, spec, perm_idx)) {
         return false;
+    }
+    // bbport: a motion key only with motion shaders, a plain key only with plain ones (the meta
+    // found by program hash can be another permutation than the one the key had). Ported from
+    // Supermedo/bloodborne_pc 4c59e630 (GPL-2.0-or-later; Lantern Engine by Awaken).
+    if (want_motion >= 0) {
+        const auto& rt = spec.runtime_info;
+        const bool want = want_motion != 0;
+        if ((rt.hw_stage == Shader::HwStage::Vertex && rt.hw.vs.motion_vectors != want) ||
+            (rt.hw_stage == Shader::HwStage::Fragment && rt.hw.fs.motion_vectors != want)) {
+            return false;
+        }
     }
 
     // bbport (Mrsuss60 432d2ddb): the permutation index is only the name of the module in the
@@ -1203,11 +1222,88 @@ void PipelineCache::WarmUp(bool parallel) {
         }
     }
 
+    if (const u32 filled = FillPermutations()) {
+        std::printf("Pipeline cache: %u more shader permutations loaded\n", filled);
+    }
     db.FinishPreload();
     std::printf("Pipeline cache: %u of %u pipelines preloaded in %.1f s%s\n", num_pipelines,
                 num_total_pipelines,
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count(),
                 parallel ? " (parallel precompile)" : "");
+}
+
+// bbport: the preload loads a program's permutations only through the pipelines that use them.
+// A draw first makes the ordinary variant of its stages (to inspect their resources) and then
+// draws with the variant its pipeline needs: no preloaded pipeline uses the ordinary one, so it
+// was translated again at the first such draw (a burst of shader builds right after a load).
+// Here every cached permutation of a loaded program is taken in. Ported by intent from
+// Supermedo/bloodborne_pc 4c59e630 (FillPermutations; GPL-2.0-or-later, Lantern Engine by Awaken).
+u32 PipelineCache::FillPermutations() {
+    if (const char* off = std::getenv("BB_FILL_PERMUTATIONS"); off && off[0] == '0') {
+        return 0;
+    }
+    auto& db = Storage::DataBase::Instance();
+    const bool motion = Shader::MotionVectors::PreloadEnabled();
+    u32 filled = 0;
+    for (auto& [hash, program] : program_cache) {
+        if (!program) {
+            continue;
+        }
+        for (size_t idx = 0;; ++idx) {
+            if (warmup_abort) {
+                return filled;
+            }
+            if (idx < program->modules.size() && program->modules[idx].module) {
+                continue;
+            }
+            std::vector<u8> meta_blob;
+            db.Load(Storage::BlobType::ShaderMeta, fmt::format("{:#018x}", HashCombine(hash, idx)),
+                    meta_blob);
+            if (meta_blob.empty()) {
+                if (idx >= program->modules.size()) {
+                    break;
+                }
+                continue;
+            }
+            try {
+                Serialization::Archive ar{std::move(meta_blob)};
+                Shader::Info info{};
+                std::optional<Shader::Gcn::FetchShaderData> fetch;
+                Shader::StageSpecialization spec{};
+                spec.info = &info;
+                size_t perm_idx{};
+                if (!LoadShaderMeta(ar, info, fetch, spec, perm_idx) || perm_idx != idx ||
+                    info.pgm_hash != program->info.pgm_hash) {
+                    continue;
+                }
+                const auto& rt = spec.runtime_info;
+                if (!motion && ((rt.hw_stage == Shader::HwStage::Vertex && rt.hw.vs.motion_vectors) ||
+                                (rt.hw_stage == Shader::HwStage::Fragment && rt.hw.fs.motion_vectors))) {
+                    continue;
+                }
+                spec.info = &program->info;
+                if (std::ranges::find(program->modules, spec, &Program::Module::spec) !=
+                    program->modules.end()) {
+                    continue; // already loaded under another index
+                }
+                std::vector<u32> spv;
+                db.Load(Storage::BlobType::ShaderBinary,
+                        fmt::format("{:#018x}_{}", program->info.pgm_hash, idx), spv);
+                if (spv.size() < 5 || spv[0] != 0x07230203u) {
+                    continue;
+                }
+                auto [result, module] = instance.GetDevice().createShaderModule(
+                    {.codeSize = spv.size() * sizeof(u32), .pCode = spv.data()});
+                if (result != vk::Result::eSuccess) {
+                    continue;
+                }
+                program->InsertPermut(module, std::move(spec), idx);
+                ++filled;
+            } catch (const std::exception&) {
+            }
+        }
+    }
+    return filled;
 }
 
 std::atomic<PipelineCache*> PipelineCache::driver_cache_owner{nullptr};

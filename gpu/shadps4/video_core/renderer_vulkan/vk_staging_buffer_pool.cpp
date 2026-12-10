@@ -4,6 +4,7 @@
 #include "bbport_toggles.h"
 #include <algorithm>
 #include <bit>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -31,6 +32,24 @@ constexpr u64 PREWARM_BLOCKS = 8;
 constexpr u64 LARGE_MIN_GRANULARITY = 64_KB;
 constexpr u64 BLOCK_SIZE = 16_MB;
 
+// bbport: the largest device-local and host heaps (ported by intent from Supermedo/bloodborne_pc
+// 4c59e630, GPL-2.0-or-later, Lantern Engine by Awaken).
+struct HeapSizes {
+    u64 vram = 0;
+    u64 host = 0;
+};
+
+HeapSizes FindHeapSizes(const Instance& instance) {
+    HeapSizes sizes{};
+    const auto& props = instance.GetMemoryProperties();
+    for (u32 i = 0; i < props.memoryHeapCount; ++i) {
+        const auto& heap = props.memoryHeaps[i];
+        u64& size = (heap.flags & vk::MemoryHeapFlagBits::eDeviceLocal) ? sizes.vram : sizes.host;
+        size = std::max<u64>(size, heap.size);
+    }
+    return sizes;
+}
+
 u64 RoundAllocationSize(u64 size) {
     const u64 step = std::max(std::bit_floor(size) / 4, LARGE_MIN_GRANULARITY);
     return Common::AlignUp(size, step);
@@ -42,8 +61,24 @@ StagingBufferPool::StagingBufferPool(const Instance& instance_, Scheduler& sched
     : instance{instance_}, scheduler{scheduler_} {
     const char* env = std::getenv("BB_STAGING_KEEP_MB");
     keep_blocks = (env ? std::strtoull(env, nullptr, 10) : 512) * 1_MB / BLOCK_SIZE;
+    // bbport: with 8 GiB of host heap or more the whole kept upload ring is made and populated at
+    // startup, and on a discrete card with video memory to spare (256 MiB of the VRAM ring from
+    // 7 GiB, the whole kept ring from 12 GiB) the scratch ring too: a block made while the game
+    // runs waits for the driver (5-12 ms per 16 MiB block, frames of 31-36 ms after an area load).
+    // Small GPUs (integrated, or under 7 GiB) keep the earlier 8 blocks and make the rest when
+    // needed. BB_STAGING_PREWARM=0 goes back to that everywhere.
+    const char* prewarm_env = std::getenv("BB_STAGING_PREWARM");
+    const bool prewarm = !(prewarm_env && prewarm_env[0] == '0');
+    const HeapSizes heaps = FindHeapSizes(instance);
+    const bool small_gpu = instance.IsIntegrated() || heaps.vram < 7_GB;
+    const u64 host_blocks = prewarm && !small_gpu && heaps.host >= 8_GB
+                                ? std::max(keep_blocks, PREWARM_BLOCKS)
+                                : PREWARM_BLOCKS;
+    const u64 vram_blocks = !prewarm || small_gpu
+                                ? 0
+                                : std::min(keep_blocks, (heaps.vram >= 12_GB ? 512_MB : 256_MB) / BLOCK_SIZE);
     Ring& ring = rings[u32(MemoryType::HostUncached)];
-    for (u64 i = 0; i < PREWARM_BLOCKS; ++i) {
+    for (u64 i = 0; i < host_blocks; ++i) {
         auto& block = ring.blocks.emplace_back(Block{
             .buffer = std::make_unique<VideoCore::StreamBuffer>(
                 instance, scheduler, MemoryType::HostUncached, BLOCK_SIZE),
@@ -53,6 +88,18 @@ StagingBufferPool::StagingBufferPool(const Instance& instance_, Scheduler& sched
             std::memset(block.buffer->mapped_data.data(), 0, block.buffer->mapped_data.size());
         }
     }
+    Ring& vram_ring = rings[u32(MemoryType::DeviceLocal)];
+    for (u64 i = 0; i < vram_blocks; ++i) {
+        vram_ring.blocks.emplace_back(Block{
+            .buffer = std::make_unique<VideoCore::StreamBuffer>(
+                instance, scheduler, MemoryType::DeviceLocal, BLOCK_SIZE),
+            .last_used_frame = frame,
+        });
+    }
+    std::printf("Staging: %llu MiB upload ring and %llu MiB VRAM ring made at startup "
+                "(BB_STAGING_KEEP_MB, BB_STAGING_PREWARM=0)\n",
+                (unsigned long long)(host_blocks * BLOCK_SIZE >> 20),
+                (unsigned long long)(vram_blocks * BLOCK_SIZE >> 20));
 }
 
 StagingBufferPool::~StagingBufferPool() = default;
