@@ -27,6 +27,7 @@
 #include "party_gather.h"
 #include "party_vote.h"
 #include "party_stayhome.h"
+#include "party_fightfx.h"
 #include "party_invade.h"
 #include "party_desync.h"
 #include "party_travel.h"
@@ -1489,6 +1490,10 @@ LinkCallbacks make_callbacks(bool host) {
                 coop::stayhome::OnEvent(slot, body);
                 return;
             }
+            if (name == coop::fightfx::kEventName) {  // a guest's player got a boss fight effect (wetnurse083)
+                coop::fightfx::OnEvent(slot, body);
+                return;
+            }
             if (name == coop::worldact::kEventName) {  // a guest's lever / door / NPC talk (D3, D8)
                 std::string err;
                 if (!coop::worldact::OnHostEvent(slot, body, &err)) plog("world_action from slot %d refused: %s", slot, err.c_str());
@@ -1649,6 +1654,10 @@ LinkCallbacks make_callbacks(bool host) {
             }
             if (name == party::chat::kEventName) {  // a member's chat line (party_chat.h)
                 coop::chat::OnEvent(slot, body);
+                return;
+            }
+            if (name == coop::fightfx::kEventName) {  // a member's player got a boss fight effect (wetnurse083)
+                coop::fightfx::OnEvent(slot, body);
                 return;
             }
             if (name == coop::gather::kEventName) {  // the host gathers the party (I5, party_gather.h)

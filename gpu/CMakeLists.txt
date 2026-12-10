@@ -877,6 +877,12 @@ add_executable(party-stayhome-test EXCLUDE_FROM_ALL ../tests/test_party_stayhome
 target_compile_options(party-stayhome-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(party-stayhome-test PRIVATE shim)
 set_target_properties(party-stayhome-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+
+# Boss fight effects the whole party carries (party_fightfx_rules.h). ninja -C out/gpu party-fightfx-test
+add_executable(party-fightfx-test EXCLUDE_FROM_ALL ../tests/test_party_fightfx.cpp)
+target_compile_options(party-fightfx-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(party-fightfx-test PRIVATE shim)
+set_target_properties(party-fightfx-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
 # Level sync and phantom health (party_levelsync_rules.h). ninja -C out/gpu party-levelsync-test
 add_executable(party-levelsync-test EXCLUDE_FROM_ALL ../tests/test_party_levelsync.cpp)
 target_compile_options(party-levelsync-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)

@@ -43,6 +43,7 @@ extern "C" void bbgpu_request_quit(void);  // bbgpu.cpp: the window's close butt
 #include "party_gather.h"
 #include "party_vote.h"
 #include "party_stayhome.h"
+#include "party_fightfx.h"
 #include "party_invade.h"
 #include "lamp_travel.h"
 #include "party_phantom.h"
@@ -380,7 +381,11 @@ struct Test {
     bool log_anim = false; // log_anim (covleft077): every new animation of the local player (its TimeAct ring), e.g. a gesture's
     bool log_oath = false; // log_oath (covfx077): every 2 s the covenant (oath rune) SpEffects on the local player
     std::string fx_last;  // log_fx=-1: the last list logged
+    bool immortal = false;  // immortal (wetnurse083): hits land, HP stops at 1
     int log_fx = 0;       // log_fx=ID (mergo077): every second the local player's SpEffect ID on / off
+    std::vector<std::uint32_t> log_chrs;  // log_chrs=E/E/.. (wetnurse083): those entities' HP, animation and SpEffects when they change
+    std::map<std::uint32_t, std::string> log_chrs_last;
+    Clock::time_point log_chrs_at{};
     Clock::time_point fx_at{};
     double log_pos_every = 1.0;  // log_pos=S (liftfix): every S s (0.2..10; a lift ride's vertical speed)
     Clock::time_point pos_at{};
@@ -2240,6 +2245,19 @@ void TestAidTick(Test& t, Clock::time_point now) {
             }
         }
     }
+    if (t.immortal) {
+        // immortal (wetnurse083): the local player takes every hit (damage, hit effects) but its HP stops at 1: the data
+        // module's "no death" bit (+0x200 bit 0, what EMEVD 2004[12] sets on a chr); set again every tick (a load
+        // builds a new chr). Unlike `god` a hit still lands, so an effect a hit carries is applied.
+        std::uint64_t cm = 0, dm = 0;
+        std::uint16_t f = 0;
+        if (LocalPlayer() && SafeGet(LocalPlayer() + 0x3b0, &cm) && cm && SafeGet(cm + 0x20, &dm) && dm &&
+            SafeGet(dm + 0x200, &f) && !(f & 1)) {
+            f |= 1;
+            SafeWrite(dm + 0x200, &f, 2);
+            Log("test: immortal: the local player's no-death bit set");
+        }
+    }
     if (t.hp_floor > 0) {
         std::int32_t hp = -1, mhp = -1;
         if (ChrHpOf(LocalPlayer(), &hp, &mhp) && mhp > 0) {
@@ -3697,6 +3715,8 @@ void RequestGuestSendHome(const std::string& why) {
 void TestDieLocal() { DieForTest(); }
 
 bool GuestBellEffectOn() { return HasSpEffect(LocalPlayer(), kGuestBellEffect); }
+bool LocalHasSpEffect(int id) { return HasSpEffect(LocalPlayer(), id); }
+bool ApplyLocalSpEffect(int id) { return ApplySpEffect(id); }
 bool DropGuestBellEffect() { return RemoveSpEffect(kGuestBellEffect); }
 
 // Mergo's Wet Nurse's darkness (SpEffect 5630, 50 s; 5631 on her): her defeat event 12601800 drops 5630 ~21 s
@@ -4218,6 +4238,42 @@ void RunTest(State& st, const GameSnapshot& s, Clock::time_point now) {
         if (ids != t.fx_last) {
             t.fx_last = ids;
             Log("test: SpEffects on the local player:%s", ids.empty() ? " none" : ids.c_str());
+        }
+    }
+    if (!t.log_chrs.empty() && s.world_up && !s.loading && s.player && Seconds(t.log_chrs_at, now) >= 0.25) {
+        // log_chrs=E/E/.. (wetnurse083): per entity one line when its HP, latest animation or SpEffect set changes
+        // (a boss made of several chrs: which part loses HP on which game, and which effects each game's copy holds).
+        t.log_chrs_at = now;
+        for (const std::uint32_t e : t.log_chrs) {
+            const std::uint64_t chr = ChrOfEntity(e);
+            std::string line;
+            if (!chr) {
+                line = "not loaded";
+            } else {
+                std::int32_t hp = -1, mhp = -1, anim = -1, idx = -1;
+                ChrHpOf(chr, &hp, &mhp);
+                std::uint64_t cm = 0, ta = 0, list = 0, node = 0;
+                if (SafeGet(chr + 0x3b0, &cm) && cm && SafeGet(cm + 0x18, &ta) && ta && SafeGet(ta + 0xc0, &idx) && idx >= 0 && idx < 10) {
+                    SafeGet(ta + 0x20 + std::uint64_t((idx + 9) % 10) * 0x10, &anim);
+                }
+                std::string ids;
+                if (SafeGet(chr + 0x1c8, &list) && list && SafeGet(list + 8, &node)) {
+                    for (int guard = 0; node && guard < 64; ++guard) {
+                        std::int32_t nid = 0;
+                        if (!SafeGet(node + 0x40, &nid)) break;
+                        ids += " " + std::to_string(nid);
+                        if (!SafeGet(node + 0x58, &node)) break;
+                    }
+                }
+                char buf[96];
+                std::snprintf(buf, sizeof buf, "HP %d/%d anim %d fx", hp, mhp, anim);
+                line = buf + (ids.empty() ? std::string(" none") : ids);
+            }
+            std::string& last = t.log_chrs_last[e];
+            if (line != last) {
+                last = line;
+                Log("test: chr %u: %s", e, line.c_str());
+            }
         }
     }
     if (t.log_fx > 0 && s.world_up && !s.loading && s.player && Seconds(t.fx_at, now) >= 1.0) {
@@ -5192,6 +5248,16 @@ void PartyDirector::ConfigureFromEnv() {
                 st.test.clear_radius = item.size() > 14 ? static_cast<float>(std::atof(item.c_str() + 14)) : 0.0f;
             } else if (item.rfind("log_fx=", 0) == 0) {
                 st.test.log_fx = std::atoi(item.c_str() + 7);
+            } else if (item == "immortal") {
+                st.test.immortal = true;
+            } else if (item.rfind("log_chrs=", 0) == 0) {
+                for (const char* q = item.c_str() + 9; *q;) {
+                    char* end = nullptr;
+                    const unsigned long v = std::strtoul(q, &end, 10);
+                    if (end == q) break;
+                    st.test.log_chrs.push_back(std::uint32_t(v));
+                    q = *end == '/' ? end + 1 : end;
+                }
             } else if (item == "log_anim") {
                 st.test.log_anim = true;
             } else if (item == "log_oath") {
@@ -5803,6 +5869,8 @@ void PartyDirector::Tick() {
     if (role != PartyRole::None) PartyHudTick(s, link, LocalState(s, st.start_prologue));
     // Pings (I2, party_ping.h): the button -> the spot looked at -> the party; theirs -> the board.
     ping::Tick(s, role != PartyRole::None ? link : nullptr, s.world_up && !s.loading && s.player);
+    // A boss fight effect one member's player got from the boss goes to every member (party_fightfx.h).
+    fightfx::Tick(s, role != PartyRole::None ? link : nullptr, s.world_up && !s.loading && s.player);
     // Party text chat (party_chat.h): the box's line out, the members' lines into the log.
     chat::Tick(s, role != PartyRole::None ? link : nullptr, s.world_up && !s.loading && s.player);
     // #19: who in the party is still in its prologue (the holds below and in the sync modules;
