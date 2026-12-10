@@ -1494,8 +1494,10 @@ std::unique_ptr<ShaderSource> PipelineCache::BeginShaderSource(
     if (!ShaderCacheSelfTest() && !Storage::DataBase::Instance().IsOpened()) {
         return nullptr;
     }
-    // Motion vertex shaders embed session-local buffer addresses: never preloaded or rebuilt.
-    if (hw_stage == HwStage::Vertex && runtime_info.hw.vs.motion_vectors) {
+    // Motion vertex shaders took session-local buffer addresses as literals (never cached); now
+    // they are specialization constants (MotionVectors::ParamsSpecId), cached like the others.
+    if (hw_stage == HwStage::Vertex && runtime_info.hw.vs.motion_vectors &&
+        !Shader::MotionVectors::PreloadEnabled()) {
         return nullptr;
     }
     auto source = std::make_unique<ShaderSource>();

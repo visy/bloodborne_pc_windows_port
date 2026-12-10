@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdlib>
 #include <span>
 #include "common/types.h"
 #include "shader_recompiler/frontend/tessellation.h"
@@ -89,6 +90,22 @@ struct MotionVectors {
     /// the position array (vec4 per vertex; element 0 is scratch), fixed for the session.
     static inline u64 params_address = 0;
     static inline u64 positions_address = 0;
+    /// bbport: the BDA vertex shaders read the two addresses from specialization constants,
+    /// given when the pipeline is made (GraphicsPipeline): the SPIR-V is then the same in every
+    /// session, so the pipeline cache can preload motion pipelines. The defaults only keep the
+    /// two constants apart (SPIR-V declarations with equal values are merged).
+    /// // Ported from Supermedo/bloodborne_pc 4c59e630 (GPL-2.0-or-later; engine based on Lantern Engine by Awaken).
+    static constexpr u32 ParamsSpecId = 900, PositionsSpecId = 901;
+    static constexpr u64 ParamsSpecDefault = 0x100, PositionsSpecDefault = 0x200;
+    /// Motion shaders and pipelines go through the shader cache (preload) once the buffers exist.
+    /// BB_MOTION_PRELOAD=0: as before, they are built at first use in every session.
+    static bool PreloadEnabled() {
+        static const bool on = [] {
+            const char* v = std::getenv("BB_MOTION_PRELOAD");
+            return !(v && v[0] == '0');
+        }();
+        return on && positions_address != 0;
+    }
     static constexpr u32 FlagStore = 1;
     static constexpr u32 FlagLoad = 2;
 };

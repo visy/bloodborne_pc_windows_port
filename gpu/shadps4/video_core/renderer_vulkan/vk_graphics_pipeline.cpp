@@ -119,6 +119,7 @@ struct GraphicsPipelineState {
         vk::ShaderStageFlagBits stage;
         vk::ShaderModule module;          ///< a program's module, or
         const std::vector<u32>* aux_spv;  ///< SPIR-V of an auxiliary shader (module made per use)
+        bool motion_spec = false;         ///< vertex stage of a motion pipeline (spec constants)
     };
 
     vk::PipelineVertexInputDivisorStateCreateInfo divisor_state{};
@@ -245,7 +246,8 @@ void BuildState(const Instance& instance, const GraphicsPipelineKey& key,
 
     auto stage = u32(Shader::SwStage::Vertex);
     if (infos[stage]) {
-        st.stages.push_back({vk::ShaderStageFlagBits::eVertex, modules[stage], nullptr});
+        st.stages.push_back({vk::ShaderStageFlagBits::eVertex, modules[stage], nullptr,
+                             key.motion_vectors && Shader::MotionVectors::positions_address != 0});
     }
     stage = u32(Shader::SwStage::Geometry);
     if (infos[stage]) {
@@ -712,6 +714,22 @@ vk::ShaderModule AuxShaderModule(const std::vector<u32>& spv, vk::Device device)
 boost::container::static_vector<vk::PipelineShaderStageCreateInfo, MaxShaderStages> StageInfos(
     const Instance& instance, const GraphicsPipelineState& st, vk::ShaderStageFlags mask) {
     boost::container::static_vector<vk::PipelineShaderStageCreateInfo, MaxShaderStages> out;
+    // bbport: the motion buffers' addresses for the BDA motion vertex shaders (their
+    // specialization constants, MotionVectors::ParamsSpecId). Ported from Supermedo/bloodborne_pc
+    // 4c59e630 (GPL-2.0-or-later; Lantern Engine by Awaken). The create info points at this, so
+    // it lives until the pipeline is made (one per thread); a shader without those constants
+    // ignores the entries.
+    thread_local std::array<u64, 2> motion_addresses{};
+    thread_local std::array<vk::SpecializationMapEntry, 2> motion_entries{};
+    thread_local vk::SpecializationInfo motion_spec{};
+    motion_addresses = {Shader::MotionVectors::params_address,
+                        Shader::MotionVectors::positions_address};
+    motion_entries = {{{Shader::MotionVectors::ParamsSpecId, 0, sizeof(u64)},
+                       {Shader::MotionVectors::PositionsSpecId, sizeof(u64), sizeof(u64)}}};
+    motion_spec = vk::SpecializationInfo{.mapEntryCount = u32(motion_entries.size()),
+                                         .pMapEntries = motion_entries.data(),
+                                         .dataSize = sizeof(motion_addresses),
+                                         .pData = motion_addresses.data()};
     for (const auto& stage : st.stages) {
         if (!(mask & stage.stage)) {
             continue;
@@ -722,6 +740,7 @@ boost::container::static_vector<vk::PipelineShaderStageCreateInfo, MaxShaderStag
             .module = stage.aux_spv ? AuxShaderModule(*stage.aux_spv, instance.GetDevice())
                                     : stage.module,
             .pName = "main",
+            .pSpecializationInfo = stage.motion_spec ? &motion_spec : nullptr,
         });
     }
     return out;
