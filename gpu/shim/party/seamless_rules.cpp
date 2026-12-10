@@ -9,6 +9,7 @@
 // Every offset was checked against our 1.09 eboot (docs/party/seamless_rules.md).
 #include <algorithm>
 #include "seamless_rules.h"
+#include "party_fightfx.h"
 #include "party_async_io.h"
 #include "party_perf.h"
 
@@ -747,6 +748,10 @@ BB_COOP_SYSV u8 EmevdDispatch(u64 self, u64 event, float dt) {
                 g_bar_hidden_at.store(on ? -1e9 : SteadyNow(), std::memory_order_relaxed);
             }
         }
+    }
+    if (instr && !skip && bank == 4 && id == 5) {
+        // A boss whose script reads its state from an effect on the local player (party_fightfx.h).
+        fightfx::NoteEffectWait(event, instr, event_id);
     }
     if (instr && !skip && bank == 2007 && id == 1 && LocalSessionRole() != 6) {
         // D10: a story notice only the host's event shows (party_story StoryNoticeMessage).
