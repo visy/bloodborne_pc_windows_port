@@ -9,6 +9,7 @@ user/party_tables.txt). --all takes every *-test target instead (the pytest guar
 Exit code 0 only when everything built and passed.
 """
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -47,14 +48,23 @@ def main(argv=None):
         print("build failed")
         return 1
 
+    # The MinGW runtime DLLs: without them a test dies with 0xC0000135 and no output.
+    env = dict(os.environ)
+    mingw = Path(os.environ.get("BB_MINGW_BIN", r"C:\msys64\mingw64\bin"))
+    if sys.platform == "win32" and mingw.is_dir():
+        env["PATH"] = str(mingw) + os.pathsep + env.get("PATH", "")
     failed = []
     for name in names:
-        exe = build / (name + (".exe" if sys.platform == "win32" else ""))
+        file = name + (".exe" if sys.platform == "win32" else "")
+        # Some targets (content-test, sema-test) set their output one level up, in out/.
+        exe = next((d / file for d in (build, build.parent) if (d / file).is_file()), build / file)
         try:
-            run = subprocess.run([str(exe)], capture_output=True, timeout=300)
+            run = subprocess.run([str(exe)], capture_output=True, timeout=300, env=env)
             ok, output = run.returncode == 0, run.stdout + run.stderr
         except subprocess.TimeoutExpired:
             ok, output = False, b"timed out after 300 s"
+        except OSError as error:
+            ok, output = False, f"could not start {exe}: {error}".encode()
         print(f"{name}: {'ok' if ok else 'FAILED'}", flush=True)
         if not ok:
             failed.append(name)

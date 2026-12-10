@@ -143,6 +143,8 @@ inline std::atomic<unsigned long> drawrec_tid{0}; ///< and of the draw pipe's re
 inline std::atomic<unsigned long> recorder_tid{0}; ///< and of the first Vulkan recorder thread (bb:VkRecorder)
 inline std::atomic<unsigned long> copy_tid{0}; ///< and of the first guest copy thread (bb:Copy0)
 inline std::atomic<std::uint64_t> draws{0}, dispatches{0}, submissions{0}, flips{0};
+/// Draws not recorded: nothing to draw into, no effect (BB_SKIP_EMPTY_DRAWS).
+inline std::atomic<std::uint64_t> empty_draws{0};
 /// Frames the GPU command thread has started (display pass), for per-frame diagnostics.
 inline std::atomic<std::uint64_t> gpu_frames{0};
 /// Wall time spent in operations suspected of stalls (ns, all threads).

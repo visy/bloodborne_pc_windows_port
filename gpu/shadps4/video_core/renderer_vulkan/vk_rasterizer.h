@@ -286,6 +286,8 @@ public:
 
 private:
     void PrepareRenderState(const GraphicsPipeline* pipeline);
+    /// bbport: whether the draw has no observable effect (DrawRecord does not record it).
+    bool IsEmptyDraw(const GraphicsPipeline* pipeline) const;
     RenderState BeginRendering(const GraphicsPipeline* pipeline);
     RenderState BeginRenderingFull(const GraphicsPipeline* pipeline);
     /// bbport: volumetric effects resolution (volumetric_resolution.h). At the display pass:
