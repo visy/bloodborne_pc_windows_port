@@ -53,11 +53,18 @@ def main(argv=None):
     mingw = Path(os.environ.get("BB_MINGW_BIN", r"C:\msys64\mingw64\bin"))
     if sys.platform == "win32" and mingw.is_dir():
         env["PATH"] = str(mingw) + os.pathsep + env.get("PATH", "")
+    out_dirs = [build.parent]
+    cache = build / "CMakeCache.txt"
+    if cache.is_file():
+        m = re.search(r"^BB_OUT_DIR:[A-Z]+=(.+)$", cache.read_text(encoding="utf-8", errors="replace"), re.MULTILINE)
+        if m:
+            out_dirs.insert(0, Path(m.group(1).strip()))
     failed = []
     for name in names:
         file = name + (".exe" if sys.platform == "win32" else "")
-        # Some targets (content-test, sema-test) set their output one level up, in out/.
-        exe = next((d / file for d in (build, build.parent) if (d / file).is_file()), build / file)
+        # Some targets (content-test, sema-test, ...) set their output to BB_OUT_DIR: out/ for agent builds,
+        # out/release for the release (PGO) configuration.
+        exe = next((d / file for d in (build, *out_dirs) if (d / file).is_file()), build / file)
         try:
             run = subprocess.run([str(exe)], capture_output=True, timeout=300, env=env)
             ok, output = run.returncode == 0, run.stdout + run.stderr

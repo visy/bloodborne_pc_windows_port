@@ -164,7 +164,8 @@ def main(argv=None):
     out = stage / "out"
     out.mkdir(exist_ok=True)
     for f in sorted(build.iterdir()):
-        if f.is_file() and f.suffix.lower() in (".exe", ".dll"):
+        # unit test exes (*-test.exe) share this dir with bbport.exe when the release gate builds them: not shipped
+        if f.is_file() and f.suffix.lower() in (".exe", ".dll") and not f.name.lower().endswith("-test.exe"):
             copy_file(f, out / f.name)
     sym_root = Path(a.symbols_dir) if a.symbols_dir else stage.parent / "rel" / "symbols"
     sym = sym_root / ver
