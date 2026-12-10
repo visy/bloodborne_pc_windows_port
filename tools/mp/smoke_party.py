@@ -427,7 +427,7 @@ RULES_PAGES = [
     ("Party rules: Phantoms", ["Level sync", "Phantom health cut", "Skip the prologue"],
      ("Level sync", "", "left", "Off", "right", "party_level_sync=0", "party_level_sync=1", '"level_sync":false')),
     ("My party: Your save", ["Share story progress", "Share NPC quests", "Share cutscenes, endings",
-                             "Room for rejoin guest"],
+                             "Room for rejoin guest", "Absolution"],
      ("Share story progress", "", "left", "Off", "right", "party_progress=0", "party_progress=1", None)),
     ("My party: Your items", ["Host's item rewards", "Give the bells", "Own key items as guest", "Key items at once",
                                 "Shared item notices"],
@@ -440,7 +440,7 @@ RULES_PAGES = [
      ("Pings", "down/down/", "left", "Off", "right", "party_pings=0", "party_pings=1", None)),
     # 0.7.8: the chat rows and the bloodstain marker moved off the full Display page
     ("My party: Chat & markers", ["Party chat", "Show others' chat", "Bloodstain marker",
-                                  "Shared map markers"],
+                                  "Shared map markers", "Log odd vitals (host)"],
      ("Party chat", "", "right", "On", "left", "party_chat=1", "party_chat=0", None)),
     ("My party: Look & notices", ["No companion glow", "Ping in the party list", "Join/leave notices",
                                   "Share NPC dialogue", "NPC dialogue range", "Party discovery"],
