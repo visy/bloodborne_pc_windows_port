@@ -1946,7 +1946,7 @@ void DefineAll() {
     own(&Values::party_glyph_list, "Chalice glyph list", "Список глифов чаши",
         "The Ritual Altar's glyph search lists the party's glyphs to pick from first. Off by default",
         "Поиск глифа у Алтаря ритуалов сначала показывает глифы группы. По умолчанию выкл.");
-    own(&Values::chalice_glyphdb, "Community Chalice glyphs (Noxde's list)", "Глифы чаш сообщества (список Noxde)",
+    own(&Values::chalice_glyphdb, "Community glyphs (Noxde)", "Глифы сообщества (Noxde)",
         "The Ritual Altar's glyph search offers Noxde's community glyph list (fetched by the launcher). Solo or as host. Off by default",
         "Поиск глифа у Алтаря предлагает список глифов сообщества от Noxde (его загружает лаунчер). Соло или хост. По умолчанию выкл.");
     own(&Values::party_guest_altar, "Ritual Altar as a guest", "Алтарь ритуалов гостем",
