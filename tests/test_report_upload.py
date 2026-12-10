@@ -125,6 +125,24 @@ class ReportUploadTest(unittest.TestCase):
             urllib.request.urlopen(self.url, timeout=10)
         self.assertEqual(raised.exception.code, 404)
 
+    def test_refusal_with_a_large_body_is_still_an_answer(self):
+        """A 507 sent with the body unread was reset by Windows (ConnectionAbortedError) now and then."""
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as z:
+            z.writestr("big.bin", b"x" * 300000)
+        big = self.root / "big.zip"
+        big.write_bytes(buffer.getvalue())
+        small = report_receiver.make_server(self.root / "small", port=0, max_total=10)
+        threading.Thread(target=small.serve_forever, daemon=True).start()
+        try:
+            for _ in range(15):
+                with self.assertRaises(urllib.error.HTTPError) as raised:
+                    report_upload.upload(f"http://127.0.0.1:{small.server_address[1]}/", big)
+                self.assertEqual(raised.exception.code, 507)
+        finally:
+            small.shutdown()
+            small.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
