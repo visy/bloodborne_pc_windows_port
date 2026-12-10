@@ -59,6 +59,23 @@ int main() {
         CHECK(ClipCapacityBytes(other) == ClipCapacityState::Mismatch);
         CHECK(ClipCapacityBytes(other2) == ClipCapacityState::Mismatch);
     }
+    // BB_FACEGEN_LOCK: the face job removal's try-lock call becomes the waiting lock's call
+    {
+        const unsigned char stock[5] = {0xe8, 0x5a, 0x36, 0x83, 0x00}; // call +0x207ef80 from +0x184b921
+        const unsigned char other[5] = {0xe8, 0x5a, 0x36, 0x83, 0x01}, not_call[5] = {0xe9, 0x5a, 0x36, 0x83, 0x00};
+        unsigned char ours[5] = {};
+        FaceGenLockCall(ours);
+        CHECK(CallTarget(stock, kFaceGenTryCall) == kFaceGenTryLock);
+        CHECK(FaceGenLockBytes(stock) == FaceGenLockState::Unpatched);
+        CHECK(FaceGenLockBytes(ours) == FaceGenLockState::Patched);
+        CHECK(FaceGenLockBytes(other) == FaceGenLockState::Mismatch);
+        CHECK(FaceGenLockBytes(not_call) == FaceGenLockState::Mismatch && CallTarget(not_call, kFaceGenTryCall) == 0);
+        CHECK(ours[0] == 0xe8 && ours[1] == 0x6a && ours[2] == 0x35 && ours[3] == 0x83 && ours[4] == 0x00);
+        CHECK(CallTarget(ours, kFaceGenTryCall) == kFaceGenLock);
+        // The other job kind's removal already waits: its call (at +0x184b4e8) has the same target.
+        const unsigned char sibling[5] = {0xe8, 0xa3, 0x39, 0x83, 0x00};
+        CHECK(CallTarget(sibling, 0x184b4e8) == kFaceGenLock);
+    }
     g_failures += RunGuardTests();
     std::printf("stability-logic-test: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
