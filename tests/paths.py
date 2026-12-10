@@ -18,7 +18,12 @@ else:
 
 def test_exe(name):
     """out/<name> of a native test program (out/<name>.exe on Windows)."""
-    return ROOT / 'out' / (name + '.exe' if os.name == 'nt' else name)
+    exe = name + '.exe' if os.name == 'nt' else name
+    # Windows builds put them in out/gpu (cmake --build out/gpu --target NAME); Linux build.sh in out/.
+    for d in (os.environ.get('BB_NATIVE_TEST_DIR'), ROOT / 'out' / 'gpu'):
+        if d and (Path(d) / exe).exists():
+            return Path(d) / exe
+    return ROOT / 'out' / exe
 
 
 test_exe.__test__ = False  # a helper the test modules import, not a pytest test
