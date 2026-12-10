@@ -54,9 +54,11 @@ class LogDrainTests(unittest.TestCase):
 
     def test_a_full_pipe_drops_lines_instead_of_stalling(self):
         n = 8000  # 8000 lines of 1 KiB: over the 4 MiB drain pipe
-        code, data, ms = run(n, 20, True, width=1000)
+        # The reader sleeps 12 s (longer would outlast the exit flush's 10 s wait and lose the drop notice). A blocked
+        # writer would wait it out and deliver every line (the count below); a loaded PC took up to 11 s to print.
+        code, data, ms = run(n, 12, True, width=1000)
         self.assertEqual(code, 0)
-        self.assertLess(ms, 16000)  # the reader sleeps 20 s: a blocked writer would wait for it (11 s seen at 100 % CPU)
+        self.assertLess(ms, 11900)
         self.assertLess(data.count(b'line 0'), n)
         self.assertIn(b'log lines were dropped', data)
 
