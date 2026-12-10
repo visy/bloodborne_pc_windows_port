@@ -61,6 +61,13 @@ int main() {
     assert(ParseWorkers("0", 4) == 0 && ParseWorkers("off", 4) == 0 && ParseWorkers("false", 4) == 0);
     assert(ParseWorkers("6", 4) == 6 && ParseWorkers("99", 4) == 8 && ParseWorkers("-2", 4) == 0);
 
+    // The loading screen watchdog's schedule: 40 s, then +120 s, then +240 s more; nothing after the third.
+    namespace lp = bbport::loadpolicy;
+    assert(lp::WatchDumpAt(40.0, 1) == 40.0 && lp::WatchDumpAt(40.0, 2) == 160.0 && lp::WatchDumpAt(40.0, 3) == 400.0);
+    assert(lp::WatchDumpAt(40.0, 0) == 0.0 && lp::WatchDumpAt(40.0, 4) == 0.0);
+    assert(lp::ParseWatchLimit(nullptr) == 40.0 && lp::ParseWatchLimit("") == 40.0 && lp::ParseWatchLimit("12") == 12.0);
+    assert(lp::ParseWatchLimit("0") == 40.0 && lp::ParseWatchLimit("x") == 40.0 && lp::ParseWatchLimit("99999") == 40.0);
+
     // Fades twice as fast: the extra countdown after the game's own step, never to 0, never from a jump.
     assert(FadeExtra(0.5f, 0.4f, 2.0f, 0.25f) > 0.099f && FadeExtra(0.5f, 0.4f, 2.0f, 0.25f) < 0.101f);
     assert(FadeExtra(0.5f, 0.5f, 2.0f, 0.25f) == 0.0f);      // not moving

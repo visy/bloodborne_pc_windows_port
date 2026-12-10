@@ -30,6 +30,7 @@ void runtime_exitguard_test_hang(void) {}
 void runtime_file_io_stats(uint64_t* opens, uint64_t* reads, uint64_t* bytes, uint64_t* read_ns) {  // bbport_load_trace
     *opens = 0; *reads = 0; *bytes = 0; *read_ns = 0;
 }
+size_t runtime_file_recent_opens(char (*)[120], uint64_t*, size_t) { return 0; }  // bbport_load_trace watchdog
 int (*runtime_file_redirect)(const char*, char*, size_t) = nullptr;  // bbport_zstd_files hooks it
 int runtime_win_thread_name(uint32_t, char*, size_t) { return -1; }  // party_fourp A7 logs
 void runtime_pad_director_mask(uint32_t) {}  // party_director.cpp holds the title Cross back
