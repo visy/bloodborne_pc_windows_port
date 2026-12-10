@@ -1,3 +1,4 @@
 ### Fixed
 - **Older save backups kept** (Nightwatch cc3ceef8, modified) the save backups and party session snapshots also keep the last copy of each of the 14 most recent days played, so progress lost one day and noticed the next can still be restored (`BB_SAVE_BACKUP_DAYS`, 0 = off).
 - **Play time at real speed above 30 FPS** (Nightwatch 8466f53a, droogie/bbhost 714631a2b, modified) the save list's play time clock kept only whole milliseconds of every frame, so it ran 4% slow at 60 and 120 FPS and 14% at 144; the dropped part is carried to the next frame now (at 30 FPS the game's own count stays). `BB_PLAY_TIME=0` turns it off.
+- **A failed GPU submit says why and stops** (Nightwatch e2351f33, modified) when the graphics driver refuses work (out of video or system memory, not only a lost device), the game now names the result in the log and stops instead of hanging with nothing logged. `BB_SUBMIT_FAIL_STOP=0` goes back to stopping on a lost device only.

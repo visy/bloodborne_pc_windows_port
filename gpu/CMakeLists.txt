@@ -939,6 +939,11 @@ add_executable(play-time-test EXCLUDE_FROM_ALL ../tests/test_play_time.cpp)
 target_compile_options(play-time-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(play-time-test PRIVATE shim)
 set_target_properties(play-time-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+# Failed GPU queue submits (shim/bbport_submit_result.h). ninja -C out/gpu submit-result-test
+add_executable(submit-result-test EXCLUDE_FROM_ALL ../tests/test_submit_result.cpp)
+target_compile_options(submit-result-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(submit-result-test PRIVATE shim)
+set_target_properties(submit-result-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
 # NpSignaling alive check (shim/net/np_sig_alive.h): dead connections are not announced up. ninja -C out/gpu np-sig-alive-test
 add_executable(np-sig-alive-test EXCLUDE_FROM_ALL ../tests/test_np_sig_alive.cpp)
 target_compile_options(np-sig-alive-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
