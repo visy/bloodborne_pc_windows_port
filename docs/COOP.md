@@ -79,7 +79,8 @@ One host and two guests, from nothing to playing together. Do the steps in this 
   On the opt-in Nightwatch VPN a host with a password can also turn on *Nightwatch VPN lobby* (off by default):
   the launcher's *Nightwatch VPN games* list then shows the host's character name and **Join** asks for the password. The host also announces a short label of its mods and gameplay patches (hashes) to the lobby, for clients that show it (Nightwatch) (0.7.9).
   While connected to the Nightwatch VPN the game uses its tunnel address for all party traffic by itself (no
-  *party_vpn* setting needed).
+  *party_vpn* setting needed). With Radmin (or another VPN) up as well, the host uses the other VPN as its address and
+  names the Nightwatch tunnel address beside it (log, overlay, launcher) so friends on either VPN can join (0.8.3).
   Over the Nightwatch VPN the host's code carries its full tunnel address (0.8.1; the short LAN code only holds the last
   number, which fails when the guest's VPN address is in another 10.8.x range). Old short codes still work, and the game
   also tries the other 10.8.x ranges for them. If a code fails, join from the *Nightwatch VPN games* list or type the host's

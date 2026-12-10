@@ -122,6 +122,11 @@ game datagrams were larger than what the tunnel carries unfragmented. Workaround
 naming the adapter still wins, and `off` still turns VPN hosting off). Env `BB_PARTY_NW_AUTO=0` restores the
 old behaviour for a test.
 
+0.8.3 (NW-04fab46): when Radmin (or Hamachi, Tailscale, ZeroTier) is online too, auto no longer makes the tunnel the
+host's address (that locked out the friends of the other VPN); the other VPN is the address and the tunnel address is
+named beside it (log, overlay, launcher). `BB_PARTY_VPN_PICK=0` restores the tunnel-first pick. See
+docs/party/nightwatch_vpn.md.
+
 **Check:** party-net-test passes. On a VPN PC, the game log has `local address 10.8.x.y on ... [hosting over
 Nightwatch VPN, party_vpn=auto]` and `Nightwatch VPN: party traffic stays on the tunnel address`; the host's
 log has `public address 10.8.x.y:<port> (Nightwatch VPN tunnel)` and no `STUN:` / `UPnP:` mapping attempt;
