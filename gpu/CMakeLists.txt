@@ -1154,6 +1154,13 @@ add_executable(auto-hud-test EXCLUDE_FROM_ALL ../tests/test_auto_hud.cpp)
 target_compile_options(auto-hud-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(auto-hud-test PRIVATE shim)
 set_target_properties(auto-hud-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+
+# Absolution rules (shim/party/absolution_rules.h, header only): the record, the forgiving, the Dream trigger.
+# cmake --build out/gpu --target absolution-test
+add_executable(absolution-test EXCLUDE_FROM_ALL ../tests/test_absolution.cpp)
+target_compile_options(absolution-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(absolution-test PRIVATE shim)
+set_target_properties(absolution-test PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
 # 0.8.1 seamless join rules (shim/party/seam_rules.h, header only): the settled drop, the parallel follow's refusals.
 # ninja -C out/gpu seam-rules-test
 add_executable(seam-rules-test EXCLUDE_FROM_ALL ../tests/test_seam_rules.cpp)

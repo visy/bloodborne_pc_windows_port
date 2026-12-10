@@ -6,6 +6,7 @@
 #include "game_state.h"
 #include "lamp_travel_rules.h"
 #include "mirror_frame.h"
+#include "absolution.h"
 #include "auto_hud.h"
 #include "party_async_io.h"
 #include "party_b2.h"
@@ -1028,6 +1029,7 @@ void Tick() {
     warper::Tick();  // the world warper (solo; nothing while it is off)
     mirror::Tick();  // the Dream mirror's editor frame (solo and party)
     autohud::Tick();  // the auto-hide HUD (solo and party; nothing while the setting is off)
+    absolution::Tick();  // Absolution (solo and party): the hostile-state recorder, the forgiving at a Dream waking
     if (!g_on.load(std::memory_order_relaxed)) return;
     const double now = Now();
     const GameSnapshot s = ReadGameState(false);

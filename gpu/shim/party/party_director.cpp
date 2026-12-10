@@ -3,6 +3,7 @@
 // droogie/bbhost src/engine/np_test.cpp @8f2746c (GPL-3.0-or-later): world-up detection, the
 // Insight write and the bell events.
 #include "party_director.h"
+#include "absolution.h"
 extern "C" void bbgpu_request_quit(void);  // bbgpu.cpp: the window's close button
 #include "../../../src/runtime_logdrain.h"
 #include "party_log_game.h"
@@ -2878,6 +2879,10 @@ void RunTravelSteps(State& st, const GameSnapshot& s, PartyRole role, Clock::tim
             const bool was = BbSettings::Get().party_stay.load();
             BbSettings::Get().party_stay.store(on);
             Log("test: own_rule: %s %d -> %d", key.c_str(), was ? 1 : 0, on ? 1 : 0);
+        } else if (key == "absolution") {  // 0.8.3 absol083, smoke group absolution: live, not saved
+            const bool was = BbSettings::Get().absolution.load();
+            BbSettings::Get().absolution.store(on);
+            Log("test: own_rule: %s %d -> %d", key.c_str(), was ? 1 : 0, on ? 1 : 0);
         } else if (key == "invade_view") {  // 0.7.8 invasions: the host's moment forced (boss / cutscene / loading / full / none)
             invade::TestView(step.args.substr(step.args.find(':') + 1));
         } else if (key == "invade_rejoin") {  // the invader asks again after a refusal (System > Party > Rejoin the host)
@@ -4965,7 +4970,7 @@ void PartyDirector::ConfigureFromEnv() {
     }
     if (const char* t = std::getenv("BB_PARTY_DIRECTOR_TEST"); t && t[0]) {
         st.test.on = true;
-        std::string list = t;
+        std::string list = absolution::TestExpand(t);  // {ab.NAME}: ids of the absolve table (smoke phase ab)
         std::size_t at = 0;
         while (at <= list.size()) {
             std::size_t end = list.find(',', at);
