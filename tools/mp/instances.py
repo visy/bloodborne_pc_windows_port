@@ -180,7 +180,9 @@ INI = ("upscaler=off\npreset=0\noutput_res=1280x720\nlive_resolution=0\nshow_fps
 def ini_text(overrides=None):
     """INI with --ini KEY=VALUE overrides (e.g. output_res=1920x1080 for a player-like load)."""
     lines = {l.split("=", 1)[0]: l for l in INI.splitlines() if "=" in l}
-    for kv in overrides or []:
+    # BB_TEST_INI="k=v;k2=v2": the same overrides from the environment (smoke phases, a player-like 1920x1080)
+    overrides = list(overrides or []) + [x for x in os.environ.get("BB_TEST_INI", "").split(";") if "=" in x]
+    for kv in overrides:
         k, _, v = kv.partition("=")
         lines[k] = k + "=" + v
     return "\n".join(lines.values()) + "\n"

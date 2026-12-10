@@ -96,6 +96,67 @@ static void Apply() {
     CHECK(ShouldApply(true, true, true, false, kRepeatS + 0.1));
 }
 
+static void Resend() {
+    // the origin repeats the state at a low rate while the effect and the fight last
+    CHECK(ShouldResendState(true, true, true, true, kStateS));
+    CHECK(!ShouldResendState(true, true, true, true, kStateS - 0.1));  // bounded rate
+    CHECK(!ShouldResendState(true, false, true, true, 1e9));           // the effect ended
+    CHECK(!ShouldResendState(true, true, false, true, 1e9));           // a copy a notice made never repeats
+    CHECK(!ShouldResendState(true, true, true, false, 1e9));           // no boss fight
+    CHECK(!ShouldResendState(false, true, true, true, 1e9));           // switched off
+}
+
+// Two games, A (origin) and B (late entrant). Each step is one frame at 1 s; messages arrive the same step.
+static void Converge() {
+    struct G { bool has = false, origin = false, bar = false; double applied = -1e9, sent = -1e9; int sent_n = 0; };
+    G a, b;
+    a.has = a.origin = a.bar = true;  // the cast hit A alone; A's rising edge notice was lost / B was not in the fight
+    int applies = 0;
+    for (int t = 0; t < 40; ++t) {
+        const double now = t;
+        if (t == 10) b.bar = true;    // B comes through the fog
+        G* g[2] = {&a, &b};
+        bool msg[2] = {false, false};  // a message that goes out from game i
+        for (int i = 0; i < 2; ++i) {
+            if (ShouldResendState(true, g[i]->has, g[i]->origin, g[i]->bar, now - g[i]->sent)) {
+                g[i]->sent = now;
+                ++g[i]->sent_n;
+                msg[i] = true;
+            }
+        }
+        for (int i = 0; i < 2; ++i) {
+            if (!msg[i]) continue;
+            G& r = *g[1 - i];
+            if (ShouldApply(true, true, r.bar, r.has, now - r.applied)) {
+                r.has = true;
+                r.applied = now;
+                ++applies;
+            }
+        }
+    }
+    CHECK(b.has && !b.origin);          // B converged
+    CHECK(applies == 1);                // once
+    CHECK(b.sent_n == 0);               // the copy never sends back: no ping-pong
+    CHECK(a.sent_n <= 40 / int(kStateS) + 1);  // bounded
+}
+
+static void Ending() {
+    CHECK(ShouldAnnounceEnd(true, false, true, true));
+    CHECK(!ShouldAnnounceEnd(true, true, true, true));    // still on
+    CHECK(!ShouldAnnounceEnd(true, false, false, true));  // was never on
+    CHECK(!ShouldAnnounceEnd(true, false, true, false));   // a copy ending (its own removal) says nothing
+    CHECK(!ShouldAnnounceEnd(false, false, true, true));
+    CHECK(ShouldRemoveCopy(true, true, true, true));
+    CHECK(!ShouldRemoveCopy(true, true, false, true));    // the cast hit this player itself: its own effect runs
+    CHECK(!ShouldRemoveCopy(true, true, true, false));    // already gone
+    CHECK(!ShouldRemoveCopy(true, false, true, true));    // not an effect this game's scripts named
+    CHECK(!ShouldRemoveCopy(false, true, true, true));
+    int fx = 0, slot = 0;
+    bool st = true, end = false;
+    CHECK(Decode(Encode(777, 3, false, true), &fx, &slot, &st, &end) && end && !st && slot == 3);
+    CHECK(Decode(Encode(777, 3), &fx, &slot, &st, &end) && !end);
+}
+
 static void Wire() {
     int fx = 0, slot = 0;
     CHECK(Decode(Encode(777, 2), &fx, &slot) && fx == 777 && slot == 2);
@@ -106,6 +167,9 @@ static void Wire() {
     CHECK(!Decode("{\"fx\":-3}", &fx, &slot));
     CHECK(!Decode("{\"fx\":999999999}", &fx, &slot));
     CHECK(!Decode("{\"slot\":1}", &fx, &slot));
+    bool st = true;
+    CHECK(Decode(Encode(777, 1), &fx, &slot, &st) && !st);
+    CHECK(Decode(Encode(777, 1, true), &fx, &slot, &st) && st && fx == 777 && slot == 1);
     CHECK(EnabledFromEnv(nullptr) && EnabledFromEnv("1") && EnabledFromEnv("") && !EnabledFromEnv("0"));
 }
 
@@ -114,6 +178,9 @@ int main() {
     KnownSet();
     Announce();
     Apply();
+    Resend();
+    Converge();
+    Ending();
     Wire();
     if (g_failures) {
         std::fprintf(stderr, "%d failure(s)\n", g_failures);

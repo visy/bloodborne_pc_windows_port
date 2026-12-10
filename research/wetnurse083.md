@@ -77,11 +77,21 @@ one AI command 100 on the host 0.01-0.04 s after the guest's effect, both effect
 event runs once (run `deadfx`, and `hostdead` with her own cast: one command where the fix-off run looped). Her own
 next cast lands on both; each game then refuses the other's notice ("this player has it").
 
+## Late members and the end (wetnurse083b)
+
+- The origin (the game whose player got the effect from the boss) repeats the state every 4 s while it has it and the
+  bar is up (`"st":1`); a member lacking it applies it (a game that has it ignores it silently; copies never repeat).
+  Measured (phase `wnl`: the guest's player loses 5630 mid-darkness, as a late member would lack it): the guest has it
+  back 2.7-3.4 s later. Without the end notice the copy lasted its full 50 s from the apply, 24 s past the original,
+  and the games looped again in between (461 commands over the run); the origin now also sends the end (`"off":1`) and
+  a copy is taken off with it (RemoveSpEffect): both end within 1 s, one command from the convergence to the end.
+- Not measured: a real join / revive / fog entry (the harness's bar is up on the guest as soon as the host's is, so
+  the fog entry is never "late"); the lacking effect is made with test aid `guest_mark=-5630`.
+- The report's overlay "cropped ~5 % short of the right and bottom edges at 1920x1080": not reproduced. Windows of
+  888x500, 1920x1080 at output_res 1920x1080 (scene render 1920x1080, upscaler off) and 2560x1080 at output_res
+  2560x1080 (scene 2556x1080): the dark vignette reaches all four edges (edge columns / rows as dark as the interior).
+
 ## Open
 
-- A member that enters while the darkness is on (late entrant) gets nothing until her next cast: the notice goes
-  out on the effect's rising edge only; until then the players disagree and the event loops as above.
-- Which natural situation the reporter met is not known; the split was made in the tests by putting the effect on
-  one player (the game's own apply) and by a dead host.
-- The report's second point, the darkness drawn ~5 % short of the right and bottom edges at 1920x1080, was not
-  looked at: the harness windows are 888x500 and show no gap.
+- Which natural situation the reporter met is not known.
+- A copy outlives a lost end notice by up to its own 50 s.

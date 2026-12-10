@@ -29,6 +29,9 @@ std::vector<std::pair<int, std::string>> g_in; // g_mu: (slot, body)
 struct Track {
     bool had = false;
     double applied_at = -1e9;  // our own shared apply
+    bool origin = false;       // the effect on this player came from the boss, not from a notice
+    bool copy = false;         // it is one this game made from a notice
+    double sent_at = -1e9;     // the last notice of this effect we sent
 };
 Track g_track[kMaxKnown];  // main thread, by Known index
 
@@ -97,7 +100,7 @@ void Tick(const GameSnapshot& s, party::PartyLink* link, bool in_world) {
         known = g_known;
     }
     if (!Enabled() || !link || !in_world || !s.player) {
-        for (Track& t : g_track) t.had = false;
+        for (Track& t : g_track) t.had = t.origin = t.copy = false;
         return;
     }
     const double now = Now();
@@ -112,19 +115,33 @@ void Tick(const GameSnapshot& s, party::PartyLink* link, bool in_world) {
             const std::string body = Encode(fx, link->local_slot());
             link->post_event(link->is_host() ? party::kBroadcast : party::kHostSlot, kEventName, body);
             Log("SpEffect %d came on this game's player in the boss fight: the party is told", fx);
+            t.origin = true;
+            t.sent_at = now;
+        } else if (ShouldResendState(true, has, t.origin, bar, now - t.sent_at)) {
+            // a member that came in since (joined, got up, through the fog) lacks it: tell the party again
+            link->post_event(link->is_host() ? party::kBroadcast : party::kHostSlot, kEventName,
+                             Encode(fx, link->local_slot(), true));
+            t.sent_at = now;
         }
+        if (ShouldAnnounceEnd(true, has, t.had, t.origin)) {
+            link->post_event(link->is_host() ? party::kBroadcast : party::kHostSlot, kEventName,
+                             Encode(fx, link->local_slot(), false, true));
+            Log("SpEffect %d ran out on this game's player: the party is told", fx);
+        }
+        if (!has) t.origin = t.copy = false;
         t.had = has;
     }
     for (const auto& [slot, body] : in) {
         int fx = 0, from = -1;
-        if (!Decode(body, &fx, &from)) {
+        bool state = false, end = false;
+        if (!Decode(body, &fx, &from, &state, &end)) {
             Log("event from slot %d refused", slot);
             continue;
         }
         if (link->is_host()) {
             if (slot <= party::kHostSlot) continue;
             from = slot;  // the host names the sender
-            const std::string relay = Encode(fx, from);
+            const std::string relay = Encode(fx, from, state, end);
             for (const party::RosterEntry& r : link->roster()) {
                 if (r.slot != slot && r.slot != party::kHostSlot && r.connected) link->post_event(r.slot, kEventName, relay);
             }
@@ -136,18 +153,29 @@ void Tick(const GameSnapshot& s, party::PartyLink* link, bool in_world) {
             if (known.At(i) == fx) idx = i;
         }
         const bool has = idx >= 0 && LocalHasSpEffect(fx);
+        if (end) {
+            if (ShouldRemoveCopy(true, idx >= 0, g_track[idx < 0 ? 0 : idx].copy, has)) {
+                const bool off = RemoveLocalSpEffect(fx);
+                g_track[idx].copy = false;
+                g_track[idx].had = LocalHasSpEffect(fx);
+                Log("slot %d's SpEffect %d ran out: %s on this game's player too", from, fx, off ? "taken off" : "NOT taken off");
+            }
+            continue;
+        }
         const double since = idx >= 0 ? now - g_track[idx].applied_at : 1e9;
         if (!ShouldApply(true, idx >= 0, bar, has, since)) {
+            if (state) continue;  // the standing state, repeated: nothing to say when it is already here
             Log("slot %d got SpEffect %d from the boss: not applied here (%s)", from, fx,
                 idx < 0 ? "this game's scripts do not name it" : !bar ? "no boss fight here" : has ? "this player has it" : "applied a moment ago");
             continue;
         }
         g_track[idx].applied_at = now;
+        g_track[idx].copy = true;
         const bool ok = ApplyLocalSpEffect(fx);
         const bool on = LocalHasSpEffect(fx);
         g_track[idx].had = on;
-        Log("slot %d got SpEffect %d from the boss: %s to this game's player too (%s)", from, fx,
-            ok ? "applied" : "NOT applied", on ? "now on" : "not on");
+        Log("slot %d got SpEffect %d from the boss%s: %s to this game's player too (%s)", from, fx,
+            state ? " (standing state, a late member)" : "", ok ? "applied" : "NOT applied", on ? "now on" : "not on");
     }
 }
 
