@@ -8,6 +8,10 @@ L = nwlobby's counts from its loopback socket (127.0.0.1:9311): {"games","player
 the lobby does not answer (an older nwlobby, or it is down). Counts only.
 "signups" = nwsign's loopback GET /v1/stats (https://127.0.0.1:$NWSIGN_PORT, default 8443): {installs, active_certs,
 issued_last_24h, banned, enroll_global_used, enroll_global_day, enroll_per_ip_day, refused_24h:{reason: n}} or null.
+"relay" = the nightwatch-relay UDP relay (systemd unit, same server), read from `systemctl is-active` and its
+journal of the last 24 h (one "stats up ..." line a minute): {active, sessions, hosts, guests, parties (from the last
+line), rx_bytes, tx_bytes, rx_dgrams, tx_dgrams, opened, rate_dropped, send_errors, junk, address_checks (24 h sums),
+peak_sessions, starts, lines} or null (unit not installed, no journal access). Counts only.
 Standard library only. Paths/ports can be overridden with NWVPN_PW, NWVPN_CONF, NWVPN_MGMT_PORT.
 """
 import json
@@ -15,6 +19,7 @@ import os
 import re
 import socket
 import ssl
+import subprocess
 import sys
 import urllib.request
 
@@ -117,6 +122,56 @@ def signups(port=None, timeout=2.0):
         return None
 
 
+RELAY_UNIT = "nightwatch-relay"
+_RELAY_NOW = re.compile(r"stats up \d+ s: sessions (\d+) \(hosts (\d+), guests (\d+), parties (\d+)\)")
+_RELAY_SUMS = (   # key, regex over the "last N s" part of a stats line (all groups are integers)
+    ("rx_dgrams", r"rx (\d+) dgrams"), ("rx_bytes", r"rx \d+ dgrams / (\d+) B"), ("tx_dgrams", r"tx (\d+) /"),
+    ("tx_bytes", r"tx \d+ / (\d+) B"), ("opened", r"opened (\d+)"), ("rate_dropped", r"rate dropped (\d+)"),
+    ("send_errors", r"send errors (\d+)"), ("junk", r"junk (\d+)"), ("address_checks", r"address checks (\d+)"))
+
+
+def parse_relay(text, active):
+    """The relay's journal text (`journalctl -o cat`, last 24 h) + `systemctl is-active` -> dict, else None when there
+    is no stats line and the unit is not active. "sessions/hosts/guests/parties" come from the LAST stats line, the
+    others are sums over all stats lines (peak_sessions is the max, starts counts "listening on" lines)."""
+    out = {"active": bool(active), "sessions": 0, "hosts": 0, "guests": 0, "parties": 0, "peak_sessions": 0,
+           "starts": 0, "lines": 0}
+    out.update({k: 0 for k, _ in _RELAY_SUMS})
+    for line in (text or "").splitlines():
+        if "listening on" in line and "relay" in line:
+            out["starts"] += 1
+            continue
+        m = _RELAY_NOW.search(line)
+        if not m:
+            continue
+        out["lines"] += 1
+        out["sessions"], out["hosts"], out["guests"], out["parties"] = (int(g) for g in m.groups())
+        out["peak_sessions"] = max(out["peak_sessions"], out["sessions"])
+        tail = line[m.end():]
+        for key, rx in _RELAY_SUMS:
+            mm = re.search(rx, tail)
+            if mm:
+                out[key] += int(mm.group(1))
+    if not out["lines"] and not out["active"]:
+        return None
+    return out
+
+
+def relay(timeout=5):
+    """The relay's status dict (parse_relay), or None when the unit is not installed or systemd/journal can't be read."""
+    try:
+        r = subprocess.run(["systemctl", "is-active", RELAY_UNIT], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=timeout)
+        state = r.stdout.decode("utf-8", "replace").strip()
+        if state not in ("active", "inactive", "failed", "activating", "deactivating"):
+            return None   # "unknown" etc.: not installed
+        j = subprocess.run(["journalctl", "-u", RELAY_UNIT, "--since", "24 hours ago", "-o", "cat", "--no-pager", "-q"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
+        return parse_relay(j.stdout.decode("utf-8", "replace") if j.returncode == 0 else "", state == "active")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
 def _wait(sock, want, timeout=5.0):
     """Read until a line starts with one of `want` (a prompt without newline counts); return that line, else ''."""
     sock.settimeout(timeout)
@@ -178,6 +233,10 @@ def main():
             d["signups"] = signups()
         except Exception:   # noqa: BLE001 - never fail the whole reply
             d["signups"] = None
+        try:
+            d["relay"] = relay()
+        except Exception:   # noqa: BLE001 - never fail the whole reply
+            d["relay"] = None
     print(json.dumps(d, separators=(",", ":")))
     return 0
 

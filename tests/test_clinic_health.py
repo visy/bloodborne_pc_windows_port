@@ -840,3 +840,114 @@ def test_vpn_signup_columns_migrate(tmp_path):
     cl = clinic_store.Clinic(p)
     have = {r[1] for r in cl.db.execute("PRAGMA table_info(nw_vpn)")}
     assert {"installs", "issued_24h", "enroll_global_used", "enroll_global_day", "refused_24h_total"} <= have
+
+
+# --- Nightwatch relay stats (vpn_count.relay -> nw_relay -> line / relay-down) ---------------------------------
+
+RELAY_LINE = ('stats up 180 s: sessions 0 (hosts 0, guests 0, parties 0); last 60 s: rx 1 dgrams / 4 B, tx 1 / 3 B, '
+              'opened 0, refreshed 0, expired 0, host replaced 0, no session 1, no host 0, unknown peer 0, '
+              'rate dropped 0, junk 0, address checks 0, refusals sent 1 / suppressed 0, send errors 0; '
+              'refused by code (total) {"3":1}')
+RELAY_START = "nightwatch relay listening on udp 0.0.0.0:9410"
+
+
+def test_vpn_count_parse_relay():
+    r = vpn_count.parse_relay(RELAY_START + "\n" + RELAY_LINE + "\n", True)
+    assert r["active"] is True and r["starts"] == 1 and r["lines"] == 1
+    assert (r["rx_dgrams"], r["rx_bytes"], r["tx_dgrams"], r["tx_bytes"]) == (1, 4, 1, 3)
+    assert (r["sessions"], r["peak_sessions"], r["opened"], r["send_errors"]) == (0, 0, 0, 0)
+    second = (RELAY_LINE.replace("sessions 0 (hosts 0, guests 0, parties 0)", "sessions 3 (hosts 1, guests 2, parties 1)")
+              .replace("rx 1 dgrams / 4 B, tx 1 / 3 B", "rx 100 dgrams / 5000 B, tx 90 / 4000 B")
+              .replace("opened 0", "opened 2").replace("rate dropped 0", "rate dropped 5").replace("junk 0", "junk 1"))
+    third = RELAY_LINE.replace("sessions 0 (hosts 0", "sessions 1 (hosts 1")
+    text = "\n".join([RELAY_LINE, RELAY_START, second, "unrelated noise", third])
+    r = vpn_count.parse_relay(text, True)
+    assert r["starts"] == 1 and r["lines"] == 3
+    assert (r["sessions"], r["hosts"], r["guests"], r["parties"]) == (1, 1, 0, 0)   # the LAST line
+    assert r["peak_sessions"] == 3 and r["opened"] == 2 and r["rate_dropped"] == 5 and r["junk"] == 1
+    assert (r["rx_bytes"], r["tx_bytes"], r["rx_dgrams"], r["tx_dgrams"]) == (5008, 4006, 102, 92)
+    # restart in the middle
+    r = vpn_count.parse_relay("\n".join([RELAY_START, RELAY_LINE, RELAY_START, RELAY_LINE]), True)
+    assert r["starts"] == 2 and r["lines"] == 2
+
+
+def test_vpn_count_parse_relay_none_and_down():
+    assert vpn_count.parse_relay("", False) is None
+    assert vpn_count.parse_relay("garbage\n", False) is None
+    r = vpn_count.parse_relay("", True)
+    assert r["active"] is True and r["lines"] == 0
+    r = vpn_count.parse_relay(RELAY_LINE, False)
+    assert r["active"] is False and r["lines"] == 1
+
+
+def test_vpn_count_relay_failures(monkeypatch):
+    def boom(*a, **k):
+        raise FileNotFoundError("systemctl")
+    monkeypatch.setattr(vpn_count.subprocess, "run", boom)
+    assert vpn_count.relay() is None
+
+    class R:
+        def __init__(s, out, rc=0):
+            s.stdout, s.returncode = out, rc
+    monkeypatch.setattr(vpn_count.subprocess, "run", lambda *a, **k: R(b"unknown\n", 4))
+    assert vpn_count.relay() is None
+    calls = []
+
+    def fake(cmd, **k):
+        calls.append(cmd[0])
+        return R(b"active\n") if cmd[0] == "systemctl" else R((RELAY_START + "\n" + RELAY_LINE + "\n").encode())
+    monkeypatch.setattr(vpn_count.subprocess, "run", fake)
+    assert vpn_count.relay()["lines"] == 1 and calls == ["systemctl", "journalctl"]
+
+
+def relay_dict(**kw):
+    d = vpn_count.parse_relay(RELAY_START + "\n" + RELAY_LINE, True)
+    d.update(kw)
+    return d
+
+
+def reply_with(relay):
+    return json.dumps({"ok": True, "clients": 3, "max_clients": 100, "pool": 253, "relay": relay})
+
+
+def test_vpn_parse_reply_relay():
+    r = relay_dict(sessions=2, peak_sessions=4, tx_bytes=2_500_000)
+    assert vpn.parse_reply(reply_with(r))["relay"] == r
+    assert vpn.parse_reply('{"ok":true,"clients":3,"max_clients":100,"pool":253}')["relay"] is None
+    assert vpn.parse_reply(reply_with(None))["relay"] is None
+    assert vpn.parse_reply(reply_with("garbage"))["relay"] is None
+    assert vpn.parse_reply(reply_with({"active": "yes"}))["relay"] is None
+    assert vpn.parse_reply(reply_with({**r, "tx_bytes": "x"}))["relay"] is None
+    assert vpn.parse_reply(reply_with({k: v for k, v in r.items() if k != "opened"}))["relay"] is None
+    assert "evil" not in vpn.parse_reply(reply_with({**r, "evil": 1}))["relay"]
+
+
+def test_vpn_relay_store_summary_line_and_alert(tmp_path, monkeypatch):
+    monkeypatch.setenv("NETDOCTOR_VPN_SSH", "nwvpn")
+    c, h, clock, sent = make(tmp_path, expect=())
+    base = {"ok": True, "clients": 5, "max_clients": 100, "pool": 253}
+    vpn.store(c, base, clock.t)
+    assert h.vpn()["relay"] is None and "Relay" not in vpn.line(h.vpn())
+    r = relay_dict(sessions=2, peak_sessions=3, tx_bytes=2_500_000, rx_bytes=1_250_000, opened=7, rate_dropped=1,
+                   send_errors=0, starts=3)
+    vpn.store(c, {**base, "relay": r}, clock.t)
+    s = h.vpn()
+    assert s["relay"] == r
+    text = vpn.line(s)
+    assert text.endswith("; Relay: active, 2 sessions now (24 h peak 3), 24 h: 2.5 MB out / 1.2 MB in, "
+                         "7 sessions opened, 1 rate-dropped, 0 send errors, 3 starts")
+    assert "Relay" not in vpn.status_text(base, s)
+    assert dict((k, bad) for k, bad, _ in vpn.conditions(s))["relay-down"] is False
+    assert "Relay: active" in hl.report_text(h.snapshot())
+    # down: staff alert
+    vpn.store(c, {**base, "relay": {**r, "active": False}}, clock.t + 60)
+    s = h.vpn()
+    assert "Relay: DOWN" in vpn.line(s)
+    cond = {k: (bad, t) for k, bad, t in vpn.conditions(s)}
+    assert cond["relay-down"][0] is True and "systemctl status nightwatch-relay" in cond["relay-down"][1]
+    # stale after 2 h, old rows pruned after 2 days
+    clock.t += 3 * 3600
+    assert h.vpn()["relay"] is None
+    clock.t += 3 * 86400
+    vpn_sample(c, clock, 4)
+    assert c.db.execute("SELECT COUNT(*) FROM nw_relay").fetchone()[0] == 0
