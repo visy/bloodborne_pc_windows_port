@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS nw_errors (at REAL, sig TEXT, place TEXT, first_line 
 CREATE INDEX IF NOT EXISTS nw_errors_at ON nw_errors (at);
 CREATE TABLE IF NOT EXISTS nw_vpn (at REAL, clients INTEGER, max_clients INTEGER, ok INTEGER, error TEXT);
 CREATE INDEX IF NOT EXISTS nw_vpn_at ON nw_vpn (at);
+CREATE TABLE IF NOT EXISTS nw_relay (at REAL, data TEXT);
 CREATE TABLE IF NOT EXISTS nw_queue (
     message_id INTEGER PRIMARY KEY, channel_id INTEGER, author_id INTEGER, queued REAL);
 """

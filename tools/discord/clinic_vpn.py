@@ -8,10 +8,13 @@ Samples live in nw_vpn (at, clients, max_clients, ok, error, and the lobby's gam
 in_games: NULL when the lobby did not answer; and the sign-up counts installs, issued_24h, enroll_global_used,
 enroll_global_day, refused_24h_total, refused_global_24h: NULL when nwsign's stats did not answer), kept 90 days.
 The sign-up counts are for staff (daily report, alerts), never for /vpnstatus.
+The UDP relay's counts (vpn_count's "relay": active, sessions now, 24 h sums) are stored as JSON in nw_relay (at, data;
+2 days kept), shown in the staff line and alerted when the unit is not active; never in /vpnstatus.
 """
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import time
 
@@ -19,6 +22,10 @@ POOL = 253
 KEEP = 90 * 86400
 NEAR = 0.8
 DOWN_AFTER = 30 * 60
+RELAY_KEYS = ("sessions", "hosts", "guests", "parties", "peak_sessions", "starts", "lines", "rx_bytes", "tx_bytes",
+              "rx_dgrams", "tx_dgrams", "opened", "rate_dropped", "send_errors", "junk", "address_checks")
+RELAY_KEEP = 2 * 86400
+RELAY_FRESH = 2 * 3600
 DROP_WINDOW = 15 * 60   # vpn-drop: the latest sample against the peak of this window
 DROP_MIN_PEAK = 10      # ... when that peak had at least this many players
 DROP_SHARE = 0.25       # ... and the latest is at most this share of it (45 -> 0 on 2026-10-31, a ~5 min provider outage)
@@ -68,8 +75,21 @@ def parse_reply(text):
                 out["signups"] = v
             except (KeyError, TypeError, ValueError, AttributeError):
                 pass
+        out["relay"] = parse_relay(d.get("relay"))
         return out
     return {"ok": False, "error": str(d.get("error") or "failed")[:60]}
+
+
+def parse_relay(r):
+    """vpn_count's "relay" value -> a dict of a bool and ints (known keys only), else None."""
+    if not isinstance(r, dict) or not isinstance(r.get("active"), bool):
+        return None
+    try:
+        out = {"active": r["active"]}
+        out.update({k: int(r[k]) for k in RELAY_KEYS})
+        return out
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def _plural(n, one, many=None):
@@ -158,6 +178,10 @@ def store(clinic, sample, now=None):
                        su.get("enroll_global_day"), sum(ref.values()) if su else None,
                        ref.get("enroll global", 0) if su else None))
     clinic.db.execute("DELETE FROM nw_vpn WHERE at<?", (t - KEEP,))
+    clinic.db.execute("CREATE TABLE IF NOT EXISTS nw_relay (at REAL, data TEXT)")
+    if ok and sample.get("relay"):
+        clinic.db.execute("INSERT INTO nw_relay (at, data) VALUES (?,?)", (t, json.dumps(sample["relay"])))
+    clinic.db.execute("DELETE FROM nw_relay WHERE at<?", (t - RELAY_KEEP,))
     clinic.db.commit()
 
 
@@ -205,7 +229,7 @@ def summary(clinic, now, target=None):
             "pool": pool, "effective_max": effective_max(mx, pool), "age": now - at,
             "peak_24h": peak(clinic, now - 86400), "peak_7d": peak(clinic, now - 7 * 86400),
             "peak_15m": peak(clinic, at - DROP_WINDOW), "day": window(clinic, now - 86400),
-            "signups": _signups(clinic, now),
+            "signups": _signups(clinic, now), "relay": _relay(clinic, now),
             "maint": _maint_window(clinic, now)}
 
 
@@ -217,6 +241,17 @@ def _signups(clinic, now):
     if r is None or now - r[0] > 7200:
         return None
     return dict(zip(("at", "installs", "issued_24h", "global_used", "global_day", "refused", "refused_global"), r))
+
+
+def _relay(clinic, now):
+    """The latest stored relay dict if it is under 2 h old, else None. Staff only."""
+    try:
+        r = clinic.db.execute("SELECT at, data FROM nw_relay ORDER BY at DESC LIMIT 1").fetchone()
+        if r is None or now - r[0] > RELAY_FRESH:
+            return None
+        return parse_relay(json.loads(r[1]))
+    except (sqlite3.Error, ValueError, TypeError):
+        return None
 
 
 def _maint_window(clinic, now):
@@ -254,6 +289,11 @@ def conditions(s):
                         f"VPN sign-ups near the global enroll cap: {su['global_used']} of {su['global_day']} slots used "
                         f"in 24 h, {su['refused_global'] or 0} refused. New players are locked out at the cap: "
                         "raise enroll_global_day in the nwsign config and restart nwsign."))
+        rl = s.get("relay")
+        if rl:
+            out.append(("relay-down", not rl["active"],
+                        "The Nightwatch relay is not running on the VPN server: relayed party play is affected. "
+                        "Check `systemctl status nightwatch-relay` there."))
     return out
 
 
@@ -278,4 +318,11 @@ def line(s):
     if su:
         out += (f"; Sign-ups: {su['installs']} installs (+{su['issued_24h']} in 24 h), global cap "
                 f"{su['global_used']}/{su['global_day']} used, refused {su['refused']}")
+    rl = s.get("relay")
+    if rl:
+        out += (f"; Relay: {'active' if rl['active'] else 'DOWN'}, {_plural(rl['sessions'], 'session')} now "
+                f"(24 h peak {rl['peak_sessions']}), 24 h: {rl['tx_bytes'] / 1e6:.1f} MB out / "
+                f"{rl['rx_bytes'] / 1e6:.1f} MB in, {_plural(rl['opened'], 'session')} opened, "
+                f"{rl['rate_dropped']} rate-dropped, {_plural(rl['send_errors'], 'send error')}, "
+                f"{_plural(rl['starts'], 'start')}")
     return out
