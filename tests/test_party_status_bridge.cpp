@@ -143,6 +143,7 @@ static int test_members() {
     CHECK(!m[2].connected && !m[2].in_world && m[2].ping_ms == -1 && m[2].area.empty());
     m = bridge::MapMembers(roster, "Hunter1", false, [](std::uint32_t id) { return id ? "Cathedral Ward" : ""; });
     CHECK(m[1].local && m[1].ping_ms == -1 && m[1].area == "Cathedral Ward" && !m[0].local);
+    CHECK(m[0].ping_ms == 34 && m[2].ping_ms == -1);
     return 0;
 }
 
